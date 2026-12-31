@@ -1,14 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
-project(frogger1997 C CXX RC)
+project(frogger1997 C CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 14)
 
 set(THIRD_PARTY_DIR "${CMAKE_SOURCE_DIR}/third_party")
-set(SDL2_ROOT       "${THIRD_PARTY_DIR}/SDL2/i686-w64-mingw32" CACHE PATH "SDL2 MinGW32 prefix")
-set(OPENAL_ROOT     "${THIRD_PARTY_DIR}/openal-soft" CACHE PATH "OpenAL Soft root")
-set(OPENAL_LIB      "${OPENAL_ROOT}/libs/Win32/libOpenAL32.dll.a" CACHE FILEPATH "OpenAL import library")
-set(OPENAL_DLL      "${OPENAL_ROOT}/bin/Win32/soft_oal.dll" CACHE FILEPATH "OpenAL runtime DLL")
 set(PSYCROSS_ROOT   "${THIRD_PARTY_DIR}/psycross")
 
 # --- 1. PsyCross static library ---
@@ -28,9 +27,6 @@ add_library(psycross STATIC ${PSYCROSS_SRCS_C} ${PSYCROSS_SRCS_CPP})
 target_include_directories(psycross PUBLIC
     "${PSYCROSS_ROOT}/include"
     "${PSYCROSS_ROOT}/include/psx"
-    "${SDL2_ROOT}/include"
-    "${SDL2_ROOT}/include/SDL2"
-    "${OPENAL_ROOT}/include"
 )
 
 target_compile_definitions(psycross PUBLIC
@@ -42,6 +38,34 @@ target_compile_definitions(psycross PUBLIC
 target_compile_options(psycross PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-std=gnu11 -Wno-incompatible-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration -Wno-unused-result>
     $<$<COMPILE_LANGUAGE:CXX>:-Wno-write-strings -Wno-narrowing -Wno-unused-result>
+)
+
+if(APPLE)
+    find_package(SDL2 CONFIG REQUIRED)
+    find_package(OpenAL CONFIG REQUIRED)
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(psycross PUBLIC SDL2::SDL2 OpenAL::OpenAL OpenGL::GL)
+    include(CTest)
+    if(BUILD_TESTING)
+        add_executable(psycross_smoke tests/psycross_smoke.cpp)
+        target_link_libraries(psycross_smoke PRIVATE psycross)
+        target_compile_definitions(psycross_smoke PRIVATE GL_SILENCE_DEPRECATION)
+        add_test(NAME psycross_smoke COMMAND psycross_smoke)
+        set_tests_properties(psycross_smoke PROPERTIES ENVIRONMENT "ALSOFT_DRIVERS=null")
+    endif()
+    message(STATUS "macOS builds PsyCross only. The game target still requires Windows.")
+    return()
+endif()
+
+set(SDL2_ROOT       "${THIRD_PARTY_DIR}/SDL2/i686-w64-mingw32" CACHE PATH "SDL2 MinGW32 prefix")
+set(OPENAL_ROOT     "${THIRD_PARTY_DIR}/openal-soft" CACHE PATH "OpenAL Soft root")
+set(OPENAL_LIB      "${OPENAL_ROOT}/libs/Win32/libOpenAL32.dll.a" CACHE FILEPATH "OpenAL import library")
+set(OPENAL_DLL      "${OPENAL_ROOT}/bin/Win32/soft_oal.dll" CACHE FILEPATH "OpenAL runtime DLL")
+
+target_include_directories(psycross PUBLIC
+    "${SDL2_ROOT}/include"
+    "${SDL2_ROOT}/include/SDL2"
+    "${OPENAL_ROOT}/include"
 )
 
 target_link_libraries(psycross PUBLIC

@@ -337,7 +337,7 @@ typedef struct _RECT16 {
 
 #if USE_EXTENDED_PRIM_POINTERS
 
-#if defined(_M_X64) || defined(__amd64__)
+#if UINTPTR_MAX > UINT32_MAX
 
 #define DECLARE_P_ADDR \
 		uintptr_t addr; \
@@ -355,7 +355,7 @@ typedef struct _RECT16 {
 
 #define P_LEN		2		// 2 longs
 
-#endif // _M_X64 || __amd64__
+#endif
 
 #define DECLARE_P_ADDR_PTAG DECLARE_P_ADDR
 
