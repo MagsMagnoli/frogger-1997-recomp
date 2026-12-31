@@ -23,8 +23,32 @@ textures from VLO archives and plays the original hop, impact, drowning,
 rescue, timeout and level completion samples from the GENERIC bank.
 The player uses the multiplayer frog mesh. Camera, lighting, animation,
 terrain placement, collision widths and turtle routes are approximate.
-Continuous CD audio, RPL videos, diving and multiplayer are
-not implemented.
+Diving and multiplayer are not implemented.
+
+## Optional PC disc music and videos
+
+To import the 32-track Mode 2 PC release, keep FROGGER.mdf next to
+FROGGER.mds. Run the following command with FFmpeg on PATH or supply
+its executable with --ffmpeg.
+
+```sh
+python3 tools/import_mac_media.py "/path/to/FROGGER.mds"
+```
+
+The importer converts four Escape 130 movies to H.264/AAC and writes 31
+stereo PCM tracks into ~/Library/Application Support/com.magsmagnoli.frogger.retro/Media.
+Allow about 500 MiB of free space. Reimporting replaces these generated files.
+The app still reads level data from the Game Files directory. Media playback
+uses AVFoundation and AVKit and needs no external player.
+
+Space, Return or Esc skips the current movie. In the picker, V plays the
+intro, B plays the logos, O plays the ending followed by credits, and C
+plays credits. T toggles music separately from the M master mute.
+The ending also plays when advancing from the final stage.
+To include the native media test after importing, configure CMake with
+-DFROGGER_TEST_MEDIA=ON.
+
+## Building
 
 The upstream game engine still requires Windows. The separate PsyCross target
 is for ongoing engine portability work. The Cocoa app uses only system

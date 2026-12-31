@@ -1,4 +1,5 @@
 #include "campaign.hpp"
+#include "media.hpp"
 #include "models.hpp"
 #include "retro.hpp"
 #import <Cocoa/Cocoa.h>
@@ -112,6 +113,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   int current, cursor;
   unsigned long long cleared;
   BOOL picker, hints, testing;
+  DiscPlayer *disc;
   std::unique_ptr<Retro> level;
   std::unique_ptr<Play> game;
   NSImage *road, *grass, *water;
@@ -121,6 +123,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   NSImage *lanes[13], *player[4], *goals[5], *turtle[2][4];
 }
 - (void)loadFolder:(NSString *)path;
+- (void)startIntro;
 - (void)tick:(NSTimer *)timer;
 @end
 @implementation Board
@@ -130,7 +133,13 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
+- (void)startIntro {
+  [self.window makeFirstResponder:self];
+  [disc show:@"INTRO" on:self];
+}
 - (void)loadFolder:(NSString *)path {
+  disc = [DiscPlayer new];
+  disc.musicOff = [NSUserDefaults.standardUserDefaults boolForKey:@"MusicOff"];
   archive = std::make_unique<Archive>(path.fileSystemRepresentation);
   auto &a = *archive;
   level = std::make_unique<Retro>(a.load("ORG1.MAP"));
@@ -229,6 +238,18 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   double now = NSProcessInfo.processInfo.systemUptime;
   double dt = std::min(.05, now - last);
   last = now;
+  bool won = (quest ? quest->saved : game->saved) == 31;
+  bool failed = (quest ? quest->lives : game->lives) == 0;
+  bool paused = quest ? quest->paused : game->paused;
+  int song = picker   ? 13
+             : failed ? 22
+             : won    ? (current == 32 || stages[current + 1].number == 1
+                             ? zoneTracks[current]
+                             : 0)
+                      : musicTracks[current];
+  [disc update:song active:self.window.isKeyWindow && (picker || !paused)];
+  if (disc.showing)
+    return;
   if (picker || !started ||
       (quest ? quest->over() || quest->paused : game->over() || game->paused))
     return;
@@ -263,7 +284,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   self.needsDisplay = YES;
 }
 - (void)mouseDown:(NSEvent *)e {
-  if (!picker)
+  if (!picker || disc.showing)
     return;
   NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
   double scale =
@@ -287,6 +308,36 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   int key = e.keyCode;
   if (e.isARepeat && (key < 123 || key > 126))
     return;
+  if (key == 46) {
+    muted = !muted;
+    disc.silent = muted;
+    if (muted)
+      for (NSSound *sound in @[ jump, fail, rescue, complete, timeout, drown ])
+        [sound stop];
+    return;
+  }
+  if (disc.showing) {
+    if (key == 49 || key == 53 || key == 36)
+      [disc skip];
+    return;
+  }
+  if (key == 17) {
+    disc.musicOff = !disc.musicOff;
+    [NSUserDefaults.standardUserDefaults setBool:disc.musicOff
+                                          forKey:@"MusicOff"];
+    return;
+  }
+  if (picker) {
+    NSString *movie = key == 9    ? @"INTRO"
+                      : key == 8  ? @"CREDITS"
+                      : key == 31 ? @"OUTRO"
+                      : key == 11 ? @"HASLOGO"
+                                  : nil;
+    if (movie) {
+      [disc show:movie on:self];
+      return;
+    }
+  }
   if (key == 37 || key == 53) {
     picker = !picker;
     cursor = current;
@@ -315,13 +366,6 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
     }
     return;
   }
-  if (key == 46) {
-    muted = !muted;
-    if (muted)
-      for (NSSound *sound in @[ jump, fail, rescue, complete, timeout, drown ])
-        [sound stop];
-    return;
-  }
   if (key == 4) {
     hints = !hints;
     return;
@@ -335,6 +379,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
       if (current + 1 == int(stages.size())) {
         picker = YES;
         cursor = 0;
+        [disc show:@"OUTRO" on:self];
         return;
       }
       [self selectStage:current + 1];
@@ -409,8 +454,14 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
     if (done)
       label(@"✓", x + 62, y + 11, 22, i == cursor ? 0x0b1423 : 0xaff674);
   }
-  label(@"Click a level or use arrows and Return     ·     Esc to resume", 50,
-        803, 17, 0xa4bed4);
+  label(@"Click or press Return to play    ·    Esc to resume    ·    Space to "
+        @"skip movies",
+        50, 793, 15, 0xa4bed4);
+  label([NSString stringWithFormat:@"V  Intro     O  Ending     C  Credits     "
+                                   @"B  Logos     T  Music %@     M  %@",
+                                   disc.musicOff ? @"off" : @"on",
+                                   muted ? @"Unmute" : @"Mute"],
+        50, 820, 15, 0xffdf82);
 }
 - (void)drawField {
   auto &f = *field;
@@ -715,6 +766,7 @@ int main(int argc, const char **argv) {
     [window makeFirstResponder:view];
     [window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    [view startIntro];
     [NSTimer scheduledTimerWithTimeInterval:1. / 60
                                      target:view
                                    selector:@selector(tick:)
