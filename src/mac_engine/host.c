@@ -22,7 +22,7 @@ static void *ptr(u32 offset) {
   return offset ? core.w2c_memory.data + offset : NULL;
 }
 #include "upscale.h"
-static int enhanced;
+static int enhanced, arcadeBoot;
 static unsigned uploads, scaled;
 void w2c_env_MacUploadPcTexture(struct w2c_env *ctx, u32 w, u32 h, u32 offset) {
   if (!offset || !w || !h || w > 16384 || h > 16384 ||
@@ -112,7 +112,8 @@ static void present(u32 handleId) {
       prevZ = z;
       prevLives = lives;
     }
-    if (!qa && w2c_core_FroggerWin32_GetQACheckpoints(&core) == 31) {
+    if (!qa && !arcadeBoot &&
+        w2c_core_FroggerWin32_GetQACheckpoints(&core) == 31) {
       u32 map = *(u32 *)ptr(*w2c_core_Game_map(&core));
       if (map != lastWin) {
         FILE *f = fopen("completed.txt", "a");
@@ -353,6 +354,10 @@ u32 W(poll_oneoff)(CTX, u32 in, u32 out, u32 n, u32 p) {
 }
 void W(proc_exit)(CTX, u32 code) { exit(code); }
 int main(int argc, char **argv) {
+  for (int i = 1; i < argc; i++)
+    if (!strcmp(argv[i], "--boot-arcade") ||
+        !strcmp(argv[i], "--boot-arcade-stage"))
+      arcadeBoot = 1;
   enhanced = getenv("FROGGER_ENHANCED") != NULL;
   qa = getenv("FROGGER_TEST_HIDDEN") != NULL;
   if (qa)

@@ -133,7 +133,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
 }
 - (void)loadFolder:(NSString *)path;
 - (void)startIntro;
-- (void)testEngine;
+- (void)testEngine:(int)players;
 - (void)tick:(NSTimer *)timer;
 @end
 @implementation Board
@@ -250,15 +250,18 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
 - (NSURL *)engineURL {
   return [NSBundle.mainBundle URLForAuxiliaryExecutable:@"Frogger3D"];
 }
-- (void)testEngine {
+- (void)testEngine:(int)players {
   checkEngine = YES;
   if (!self.engineURL)
     exit(2);
-  [self playStage:1];
+  [self launchStage:1 arcadePlayers:players];
   if (!engine)
     exit(3);
 }
 - (void)playStage:(int)index {
+  [self launchStage:index arcadePlayers:0];
+}
+- (void)launchStage:(int)index arcadePlayers:(int)players {
   if (engine)
     return;
   if (!self.engineURL) {
@@ -273,6 +276,14 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
                       isDirectory:YES];
   NSError *error = nil;
   if (![fm createDirectoryAtURL:dir
+          withIntermediateDirectories:YES
+                           attributes:nil
+                                error:&error]) {
+    [NSApp presentError:error];
+    return;
+  }
+  if (players &&
+      ![fm createDirectoryAtURL:[dir URLByAppendingPathComponent:@"saves"]
           withIntermediateDirectories:YES
                            attributes:nil
                                 error:&error]) {
@@ -312,6 +323,11 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
     @"--ini", config, @"--disc", @"disc.bin", @"--windowed", @"--map",
     @(discMaps[index]).stringValue
   ];
+  if (players)
+    task.arguments = @[
+      @"--ini", config, @"--disc", @"disc.bin", @"--windowed", @"--boot-arcade",
+      @"--players", @(players).stringValue
+    ];
   NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
   if (enhancedEdition())
     env[@"FROGGER_ENHANCED"] = @"1";
@@ -333,8 +349,8 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
     return;
   }
   engine = task;
-  current = cursor = index;
-  if (!checkEngine)
+  if (!players) current = cursor = index;
+  if (!checkEngine && !players)
     [NSUserDefaults.standardUserDefaults setInteger:index
                                              forKey:@"CurrentStage"];
   [disc update:0 active:NO];
@@ -430,6 +446,10 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
   }
   self.needsDisplay = YES;
 }
+static NSRect arcadeButton(int players) {
+  return players == 1 ? NSMakeRect(440, 82, 134, 36)
+                      : NSMakeRect(586, 82, 260, 36);
+}
 - (void)mouseDown:(NSEvent *)e {
   if (!picker || disc.showing)
     return;
@@ -438,6 +458,13 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
       std::min(self.bounds.size.width / 900., self.bounds.size.height / 856.);
   double x = (p.x - self.bounds.size.width / 2) / scale + 450,
          y = (p.y - self.bounds.size.height / 2) / scale + 428;
+  if (self.engineURL) {
+    for (int players = 1; players <= 2; players++)
+      if (NSPointInRect(NSMakePoint(x, y), arcadeButton(players))) {
+        [self launchStage:cursor arcadePlayers:players];
+        return;
+      }
+  }
   int row = -1;
   for (int i = 0; i < int(stages.size()); i++) {
     int n = stages[i].number;
@@ -475,6 +502,10 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
     return;
   }
   if (picker) {
+    if (self.engineURL && (key == 18 || key == 19)) {
+      [self launchStage:cursor arcadePlayers:key == 18 ? 1 : 2];
+      return;
+    }
     NSString *movie = key == 9    ? @"INTRO"
                       : key == 8  ? @"CREDITS"
                       : key == 31 ? @"OUTRO"
@@ -579,11 +610,23 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
 }
 - (void)drawPicker {
   label(@"FROGGER", 48, 34, 42, 0xacf564);
-  label(editionName().uppercaseString, 270, 51, 21, enhancedEdition() ? 0x71e0ef : 0xffdf82);
+  label(editionName().uppercaseString, 270, 51, 21,
+        enhancedEdition() ? 0x71e0ef : 0xffdf82);
   label(@"CHOOSE A LEVEL", 50, 89, 16, 0x99b8ca);
+  if (self.engineURL) {
+    label(@"1981 ARCADE", 305, 90, 16, 0xffdf82);
+    for (int players = 1; players <= 2; players++) {
+      NSRect b = arcadeButton(players);
+      box(b.origin.x, b.origin.y, b.size.width, b.size.height,
+          players == 1 ? 0x21354c : 0x71e0ef, 9);
+      label(players == 1 ? @"1  Solo" : @"2  Take turns",
+            b.origin.x + (players == 1 ? 31 : 66), 90, 16,
+            players == 1 ? 0xffffff : 0x0b1423);
+    }
+  }
   label([NSString stringWithFormat:@"%02d / 33  CLEARED",
                                    __builtin_popcountll(cleared)],
-        621, 57, 21, 0xffdf82);
+        621, 43, 21, 0xffdf82);
   int row = -1;
   for (int i = 0; i < int(stages.size()); i++) {
     auto &s = stages[i];
@@ -923,7 +966,10 @@ int main(int argc, const char **argv) {
     [window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     if (argc == 2 && !strcmp(argv[1], "--test3d"))
-      [view testEngine];
+      [view testEngine:0];
+    else if (argc == 3 && !strcmp(argv[1], "--test-arcade") &&
+             (atoi(argv[2]) == 1 || atoi(argv[2]) == 2))
+      [view testEngine:atoi(argv[2])];
     else if (argc == 3 && !strcmp(argv[1], "--stage") && atoi(argv[2]) >= 1 &&
              atoi(argv[2]) <= 33)
       [view playStage:atoi(argv[2]) - 1];

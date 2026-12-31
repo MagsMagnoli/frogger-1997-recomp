@@ -1125,6 +1125,7 @@ static void arcade_advance_after_death(void) {
         int other = 1 - s_active_player;
         if (s_players[other].lives > 0) {
             s_active_player = other;
+            fprintf(stderr, "[Arcade] Player %d up, lives %d/%d\n", other+1, s_players[0].lives, s_players[1].lives);
             arcade_build_stage_actors(s_players[s_active_player].stage);
             arcade_respawn_frog();
             s_state       = ARCADE_STATE_STAGE_INTRO;
@@ -1853,7 +1854,8 @@ void FroggerArcade_OnMapLoaded(void) {
 
     s_tick_accum   = 0.0;
     s_arcade_frame = 0;
-    s_num_players  = 1;
+    extern int FroggerWin32_GetCliBootPlayers(void);
+    s_num_players = (s_boot_arcade_flag && FroggerWin32_GetCliBootPlayers() == 2) ? 2 : 1;
     s_active_player = 0;
     int start_stage = (s_boot_arcade_flag && s_boot_arcade_stage > 1) ? s_boot_arcade_stage : 1;
     for (int p = 0; p < 2; p++) {
@@ -1893,8 +1895,8 @@ void FroggerArcade_OnMapLoaded(void) {
     /* Boot-arcade CLI flag starts directly in Stage 1 for automated QA / Visual Scout */
     if (s_boot_arcade_flag) {
         s_boot_arcade_flag = 0;
-        s_state       = ARCADE_STATE_PLAYING;
-        s_state_timer = 0;
+        s_state = s_num_players == 2 ? ARCADE_STATE_STAGE_INTRO : ARCADE_STATE_PLAYING;
+        s_state_timer = s_num_players == 2 ? 75 : 0;
         arcade_set_pause_allowed(1);
     } else {
         s_state       = ARCADE_STATE_TITLE_PROMPT;

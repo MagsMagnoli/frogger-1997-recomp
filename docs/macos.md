@@ -20,6 +20,16 @@ using alpha-aware Catmull-Rom interpolation with local bounds to limit halos.
 It does not change on-disc data, geometry or create new source artwork.
 If the upscaler cannot allocate a buffer it uses the original texture.
 
+## 1981 Arcade
+
+In Classic 3D or Enhanced, press **1** for Solo or **2** for Take turns
+at the stage picker. You can also click the matching 1981 Arcade button.
+Both players use the same arrows. A lost life hands the keyboard to the
+other player while they have lives left. Watch for the 1 UP or 2 UP banner.
+The game tracks scores, lives, stages and rescued frogs separately for
+each player. Press **L** to leave the run. Arcade wins do not count toward
+the 33 single-player campaign stages.
+
 ## 3D controls
 
 The Cocoa launcher offers all 33 retail single-player stages. Choose the PC
@@ -116,6 +126,7 @@ ln -s "/path/to/FROGGER.mdf" build-native/disc.bin
 python3 src/mac_engine/check.py
 python3 src/mac_engine/check.py --enhanced
 python3 src/mac_engine/check.py --checkpoints
+python3 src/mac_engine/check_arcade.py
 ```
 
 Skip the link command if the image is already linked. CTest covers the
