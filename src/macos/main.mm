@@ -1,3 +1,4 @@
+#include "models.hpp"
 #include "retro.hpp"
 #import <Cocoa/Cocoa.h>
 #include <memory>
@@ -22,73 +23,23 @@ static void label(NSString *s, double x, double y, int size, int c) {
             [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightBold]
       }];
 }
-static void frog(double x, double y, double scale, int turn, int skin) {
+static void sprite(NSImage *img, double x, double y, double w, double h,
+                   int turn = 0) {
   [NSGraphicsContext saveGraphicsState];
   NSAffineTransform *t = [NSAffineTransform transform];
   [t translateXBy:x yBy:y];
   [t rotateByDegrees:turn * 90];
-  [t scaleBy:scale];
   [t concat];
-  box(-16, -10, 32, 28, 0x102638, 12);
-  for (int side : {-1, 1}) {
-    box(side * 16 - 6, 3, 12, 14, 0x337a45, 5);
-    box(side * 17 - 6, -9, 12, 7, skin, 3);
-    box(side * 16 - 6, 13, 12, 5, skin, 2);
-  }
-  box(-13, -12, 26, 26, skin, 9);
-  box(-7, 0, 14, 12, 0xe0f892, 6);
-  for (int i : {-9, 9}) {
-    box(i - 8, -19, 16, 17, skin, 8);
-    box(i - 6, -17, 12, 12, 0xffffe1, 6);
-    box(i - 3, -16, 7, 8, 0x14253a, 4);
-    box(i - 2, -15, 3, 3, 0xffffff, 1);
-  }
+  [img drawInRect:NSMakeRect(-w / 2, -h / 2, w, h)
+            fromRect:NSZeroRect
+           operation:NSCompositingOperationSourceOver
+            fraction:1
+      respectFlipped:YES
+               hints:nil];
   [NSGraphicsContext restoreGraphicsState];
 }
 static double X(double x) { return 450 + (x - 10) * 56; }
 static double Y(double z) { return 798 - 52 * z; }
-static void vehicle(const Mover &m, double x, double y) {
-  double w = m.width * 56;
-  if (m.row <= 6) {
-    int paint[] = {0, 0, 0xffba38, 0xdd4853, 0x5ab6ed, 0xfaf0cc, 0xc688eb};
-    double l = x - w / 2;
-    box(l, y - 17, w, 38, 0x101626, 9);
-    for (double i : {l + 9, l + w - 22})
-      box(i, y - 21, 13, 42, 0x111423, 4);
-    box(l, y - 17, w, 34, paint[m.row], 7);
-    box(l + 5, y - 14, w - 10, 3, 0xffe6b3, 1);
-    box(x - 19, y - 15, 38, 30, 0x193645, 6);
-    box(x - 14, y - 13, 28, 5, 0x75bdd5, 2);
-    box(x - 11, y - 14, 22, 28, paint[m.row], 4);
-    if (m.row == 6)
-      box(x - 5, y - 17, 60, 34, 0xe1dbcf, 3);
-    for (int dy : {-13, 7})
-      box(m.speed > 0 ? l + w - 5 : l, y + dy, 5, 6, 0xfff6a7, 2);
-  } else if (m.speed < 0) {
-    int n = m.row == 8 ? 3 : 2;
-    for (int j = 0; j < n; j++) {
-      double a = x + w * ((j + .5) / n - .5);
-      for (int k : {-1, 1})
-        box(a - 7, y + 14 * k - 5, 17, 10, 0x52b7a1, 5);
-      box(a - 26, y - 6, 12, 12, 0x9cdd89, 6);
-      box(a - 22, y - 4, 3, 3, 0x0e2b38, 1);
-      box(a - 18, y - 17, 38, 35, 0x143749, 16);
-      box(a - 17, y - 17, 36, 32, 0xf29056, 16);
-      box(a - 13, y - 13, 28, 24, 0xbb4143, 12);
-      box(a - 8, y - 9, 18, 14, 0xe56348, 7);
-    }
-  } else {
-    double l = x - w / 2;
-    box(l, y - 17, w, 39, 0x143046, 10);
-    box(l, y - 19, w, 36, 0x81442b, 9);
-    box(l + 3, y - 17, w - 8, 24, 0xbb6938, 8);
-    box(l + 6, y - 15, w - 14, 6, 0xf1ac56, 3);
-    for (int j = 12; j < w - 30; j += 37)
-      box(l + j, y + (j % 3) * 4 - 4, 25, 3, 0x8a4628, 1);
-    box(l + w - 13, y - 17, 12, 32, 0xffc275, 6);
-    box(l + w - 10, y - 12, 6, 22, 0xb86436, 3);
-  }
-}
 static NSImage *tile(const Bytes &v, int id) {
   for (unsigned i = 0; i < v.num(4); i++) {
     size_t p = v.num(8) + 24 * i;
@@ -124,39 +75,40 @@ static NSImage *tile(const Bytes &v, int id) {
   }
   throw std::runtime_error("Missing level texture");
 }
-// Short synthesized effects keep the app independent of the CD soundtrack.
-static NSSound *tone(double start, double end, double duration) {
-  int n = int(22050 * duration);
-  NSMutableData *data = [NSMutableData dataWithLength:44 + 2 * n];
+// Wrap a PCM entry from the PC sound bank in an in-memory WAV header.
+static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
+  size_t e = 4 + id * 28, offset = vh.num(e + 4), n = vh.num(e + 8);
+  unsigned rate = vh.num(e + 20);
+  if (!vh.num(e) || !n || offset + n > vb.size() || vh.num(e + 16) != 1 ||
+      vh.num(e + 24) != 16 || !rate)
+    throw std::runtime_error("Invalid PC sample");
+  NSMutableData *data = [NSMutableData dataWithLength:44 + n];
   auto p = (uint8_t *)data.mutableBytes;
   auto put = [&](int offset, uint32_t value) { memcpy(p + offset, &value, 4); };
   memcpy(p, "RIFF", 4);
-  put(4, 36 + 2 * n);
+  put(4, 36 + n);
   memcpy(p + 8, "WAVEfmt ", 8);
   put(16, 16);
   put(20, 0x10001);
-  put(24, 22050);
-  put(28, 44100);
+  put(24, rate);
+  put(28, rate * 2);
   put(32, 0x100002);
   memcpy(p + 36, "data", 4);
-  put(40, 2 * n);
-  double phase = 0;
-  for (int i = 0; i < n; i++) {
-    double f = double(i) / n;
-    phase += 2 * M_PI * (start + (end - start) * f) / 22050;
-    int16_t v = int16_t(5200 * sin(phase) * sin(M_PI * f));
-    memcpy(p + 44 + 2 * i, &v, 2);
-  }
-  return [[NSSound alloc] initWithData:data];
+  put(40, n);
+  memcpy(p + 44, vb.data() + offset, n);
+  NSSound *sound = [[NSSound alloc] initWithData:data];
+  if (!sound)
+    throw std::runtime_error("Audio decode failed");
+  return sound;
 }
-
 @interface Board : NSView {
   std::unique_ptr<Retro> level;
   std::unique_ptr<Play> game;
   NSImage *road, *grass, *water;
   double last;
   BOOL started, muted;
-  NSSound *jump, *fail, *rescue;
+  NSSound *jump, *fail, *rescue, *complete, *timeout, *drown;
+  NSImage *lanes[13], *player[4], *goals[5], *turtle[2][4];
 }
 - (void)loadFolder:(NSString *)path;
 - (void)tick:(NSTimer *)timer;
@@ -173,9 +125,32 @@ static NSSound *tone(double start, double end, double duration) {
   level = std::make_unique<Retro>(a.load("ORG1.MAP"));
   game = std::make_unique<Play>(*level);
   auto v = a.load("ORG_VRAM.VLO");
-  jump = tone(360, 790, .095);
-  fail = tone(350, 60, .36);
-  rescue = tone(540, 1420, .26);
+  auto vh = a.load("GENERIC.VH"), vb = a.load("GENERIC.VB");
+  jump = sample(vh, vb, 6);
+  fail = sample(vh, vb, 13);
+  rescue = sample(vh, vb, 9);
+  complete = sample(vh, vb, 8);
+  timeout = sample(vh, vb, 10);
+  drown = sample(vh, vb, 1);
+  Models models;
+  auto gen = a.load("GEN_HI_VRAM.VLO"), multi = a.load("GENM_HI_VRAM.VLO");
+  models.addVlo(gen);
+  models.addVlo(multi);
+  models.addVlo(v);
+  models.addWad(a.load("THEME_ORG1.WAD"));
+  models.addWad(a.load("THEME_GEN_HI.WAD"));
+  models.addWad(a.load("THEME_GENM_HI.WAD"));
+  int ids[] = {0, 0, 387, 380, 382, 381, 386, 0, 391, 383, 385, 390, 384};
+  for (auto &m : level->traffic)
+    if (!lanes[m.row])
+      lanes[m.row] = models.render(ids[m.row], 0, m.speed > 0 ? 1 : -1);
+  for (int i = 0; i < 4; i++) {
+    player[i] = models.render(223, i * 4, 0);
+    for (int j = 0; j < 2; j++)
+      turtle[j][i] = models.render(391 - j, 2 * i, -1);
+  }
+  for (int i = 0; i < 5; i++)
+    goals[i] = models.render(206 + i, 0, 0);
   road = tile(v, 197);
   grass = tile(v, 99);
   water = tile(v, 266);
@@ -186,7 +161,8 @@ static NSSound *tone(double start, double end, double duration) {
   last = now;
   if (!self.window.isKeyWindow && started && !game->over())
     game->paused = true;
-  int lives = game->lives, saved = game->saved;
+  int lives = game->lives, saved = game->saved, row = game->row;
+  double remaining = game->seconds;
   if (started)
     while (dt > 0) {
       double s = std::min(dt, .01);
@@ -194,9 +170,9 @@ static NSSound *tone(double start, double end, double duration) {
       dt -= s;
     }
   if (!muted && game->lives != lives)
-    [fail play];
+    [(remaining <= dt ? timeout : row >= 8 && row <= 12 ? drown : fail) play];
   if (!muted && game->saved != saved)
-    [rescue play];
+    [(game->saved == 31 ? complete : rescue) play];
   self.needsDisplay = YES;
 }
 - (void)keyDown:(NSEvent *)e {
@@ -207,6 +183,9 @@ static NSSound *tone(double start, double end, double duration) {
   switch (e.keyCode) {
   case 46:
     muted = !muted;
+    if (muted)
+      for (NSSound *sound in @[ jump, fail, rescue, complete, timeout, drown ])
+        [sound stop];
     return;
   case 15:
     game = std::make_unique<Play>(*level);
@@ -238,8 +217,10 @@ static NSSound *tone(double start, double end, double duration) {
   default:
     return;
   }
-  if (!muted && g.hop > before)
+  if (!muted && g.hop > before) {
+    [jump stop];
     [jump play];
+  }
   started = YES;
 }
 - (void)drawRect:(NSRect)dirty {
@@ -259,7 +240,7 @@ static NSSound *tone(double start, double end, double duration) {
         39, 22, 0xffffff);
   label(@"LIVES", 427, 22, 12, 0x86b4bf);
   for (int i = 0; i < g.lives; i++)
-    frog(438 + 25 * i, 55, .48, 0, 0xacf564);
+    sprite(player[0], 438 + 25 * i, 55, 22, 22);
   label([NSString stringWithFormat:@"TIME   %02d", (int)ceil(g.seconds)], 640,
         27, 15, 0xffffff);
   box(640, 54, 230, 8, 0x243548, 4);
@@ -290,14 +271,24 @@ static NSSound *tone(double start, double end, double duration) {
   for (int i = 0; i < 5; i++) {
     double x = X(level->homes[i]);
     box(x - 27, 97, 54, 51, 0x122f38, 13);
-    frog(x, 122, .85, 2, g.saved & (1 << i) ? 0x98ed59 : 0xffcc50);
+    if (g.saved & (1 << i))
+      label(@"✓", x - 12, 103, 28, 0xb9ff52);
+    else
+      sprite(goals[i], x, 122, 44, 42, 2);
   }
-  for (auto &m : level->traffic)
-    vehicle(m, X(m.x(g.time)), Y(m.row));
+  for (auto &m : level->traffic) {
+    NSImage *image = lanes[m.row];
+    if (m.row == 8 || m.row == 11)
+      image = turtle[m.row == 11][int(g.time * 7) % 4];
+    double x = X(m.x(g.time)), y = Y(m.row);
+    if (m.row <= 6)
+      box(x - m.width * 25, y + 10, m.width * 50, 12, 0x212021, 6);
+    sprite(image, x, y, m.width * 56, m.row == 6 ? 54 : 45);
+  }
   double f = g.hop / .14, h = sin(f * M_PI), x = X(g.x + (g.from - g.x) * f),
          y = Y(g.row + (g.prev - g.row) * f);
   box(x - 18, y + 10, 36, 13, 0x142031, 6);
-  frog(x, y - h * 14, 1 + .2 * h, g.facing, 0xb9ff52);
+  sprite(player[int(h * 3)], x, y - h * 14, 48 + h * 7, 48 + h * 7, g.facing);
   [NSGraphicsContext restoreGraphicsState];
   if (!started || g.paused || g.over()) {
     NSString *msg = g.over()

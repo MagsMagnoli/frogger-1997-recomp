@@ -7,9 +7,13 @@ the 746-entry PC resource index and does not need a disc image.
 
 Use arrows or WASD to hop, Space to pause, M to mute and R to restart.
 Reach each gold frog before the timer runs out. Logs and turtles carry you
-sideways. The prototype uses custom sprites, synthesized cues and approximate
-collision widths and turtle routes. It omits the other levels, 3D models,
-original soundtrack, diving behavior and multiplayer.
+sideways. The app rasterizes the PC model meshes into sprites at startup. It reads
+textures from VLO archives and plays the original hop, impact, drowning,
+rescue, timeout and level completion samples from the GENERIC bank.
+The player uses the multiplayer frog mesh. Camera, lighting, animation,
+terrain placement, collision widths and turtle routes are approximate.
+Continuous CD audio, RPL videos, other levels, diving and multiplayer are
+not implemented.
 
 The upstream game engine still requires Windows. The separate PsyCross target
 is for ongoing engine portability work. The Cocoa app uses only system
