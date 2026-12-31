@@ -132,6 +132,8 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   NSImage *lanes[13], *player[4], *goals[5], *turtle[2][4];
 }
 - (void)loadFolder:(NSString *)path;
+- (NSURL *)engineURL;
+- (void)prepareLauncher;
 - (void)startIntro;
 - (void)testEngine:(int)players;
 - (void)tick:(NSTimer *)timer;
@@ -147,6 +149,15 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   [self.window makeFirstResponder:self];
   enterSelector = self.engineURL != nil;
   [disc show:@"INTRO" on:self];
+}
+- (void)prepareLauncher {
+  disc = [DiscPlayer new];
+  auto defaults = NSUserDefaults.standardUserDefaults;
+  disc.musicOff = [defaults boolForKey:@"MusicOff"];
+  cleared = [defaults integerForKey:@"RescuedStages"];
+  NSInteger stage = [defaults integerForKey:@"CurrentStage"];
+  current = cursor = stage >= 0 && stage < 33 ? (int)stage : 0;
+  picker = YES;
 }
 - (void)loadFolder:(NSString *)path {
   disc = [DiscPlayer new];
@@ -464,27 +475,29 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
       [self resumePicker];
     return;
   }
+  if (picker) {
+    [disc update:13 active:self.window.isKeyWindow];
+    if (enterSelector && !disc.showing) {
+      enterSelector = NO;
+      [self launchStage:-1 arcadePlayers:0];
+    }
+    return;
+  }
   double now = NSProcessInfo.processInfo.systemUptime;
   double dt = std::min(.05, now - last);
   last = now;
   bool won = (quest ? quest->saved : game->saved) == 31;
   bool failed = (quest ? quest->lives : game->lives) == 0;
   bool paused = quest ? quest->paused : game->paused;
-  int song = picker   ? 13
-             : failed ? 22
+  int song = failed ? 22
              : won    ? (current == 32 || stages[current + 1].number == 1
                              ? zoneTracks[current]
                              : 0)
                       : musicTracks[current];
-  [disc update:song active:self.window.isKeyWindow && (picker || !paused)];
+  [disc update:song active:self.window.isKeyWindow && !paused];
   if (disc.showing)
     return;
-  if (enterSelector) {
-    enterSelector = NO;
-    [self launchStage:-1 arcadePlayers:0];
-    return;
-  }
-  if (picker || !started ||
+  if (!started ||
       (quest ? quest->over() || quest->paused : game->over() || game->paused))
     return;
   {
@@ -556,7 +569,7 @@ static NSRect arcadeButton(int players) {
   if (key == 46) {
     muted = !muted;
     disc.silent = muted;
-    if (muted)
+    if (muted && jump)
       for (NSSound *sound in @[ jump, fail, rescue, complete, timeout, drown ])
         [sound stop];
     return;
@@ -843,7 +856,6 @@ static NSRect arcadeButton(int players) {
   label(@"Pause", 731, 759, 15, 0xf5f9ff);
 }
 - (void)drawRect:(NSRect)dirty {
-  const auto &g = *game;
   box(0, 0, self.bounds.size.width, self.bounds.size.height, 0x0b1423);
   double scale =
       std::min(self.bounds.size.width / 900., self.bounds.size.height / 856.);
@@ -858,6 +870,7 @@ static NSRect arcadeButton(int players) {
     [self drawPicker];
     return;
   }
+  const auto &g = *game;
   auto spec = stages[current];
   int saved = quest ? quest->saved : g.saved,
       lives = quest ? quest->lives : g.lives;
@@ -980,7 +993,10 @@ int main(int argc, const char **argv) {
       folder = [original stringForKey:@"GameFiles"];
     }
     Board *view = [[Board alloc] initWithFrame:NSMakeRect(0, 0, 900, 856)];
-    while (true) {
+    BOOL needsPrototype = test || !view.engineURL;
+    if (!needsPrototype)
+      [view prepareLauncher];
+    while (needsPrototype) {
       try {
         if (!folder)
           throw std::runtime_error("Choose the game directory");
@@ -1021,7 +1037,7 @@ int main(int argc, const char **argv) {
                  ? 0
                  : 2;
     }
-    [[NSUserDefaults standardUserDefaults] setObject:folder
+    if (needsPrototype) [[NSUserDefaults standardUserDefaults] setObject:folder
                                               forKey:@"GameFiles"];
     NSRect screen = NSScreen.mainScreen.visibleFrame;
     double k = std::min({1., (screen.size.height - 60) / 856.,

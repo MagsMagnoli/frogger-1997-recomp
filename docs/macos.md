@@ -8,11 +8,11 @@
 | Frogger.app (Classic 3D) | Original single-player engine | Source PC textures, 1152 × 720 default |
 | Frogger Enhanced.app | Same engine binary and timing | 2× texture dimensions, 1440 × 900 default, 4× MSAA and perspective correction |
 
-Simple uses the Game Files folder only, plus optional imported music and
+Simple uses the Game Files folder containing frogger.exe and frogpsx.mwd, plus optional imported music and
 movies. Use arrows or WASD to hop, Space to start or pause and L for levels.
 It has its own progress. Classic keeps the previous bundle ID and preferences.
 
-The 3D editions use the same disc link, engine save and completion log.
+The 3D editions share Engine/disc.bin (a raw image or symlink), engine save and completion log.
 The picker imports the log on return from gameplay. Settings are separate
 (local.ini for Classic and enhanced.ini for Enhanced) and seeded only once.
 Both run at 30 Hz. Enhanced resamples decoded PC RGBA textures at upload
@@ -32,12 +32,12 @@ the 33 single-player campaign stages.
 
 ## 3D controls
 
-The 3D apps open the engine’s rotating level selector after the intro. Choose the PC
-Game Files directory containing frogger.exe and frogpsx.mwd on first launch.
+The 3D apps open the engine’s rotating level selector after the intro.
+They read from the raw disc without loading the prototype’s PC installation.
 Use Up and Down, Return to preview, then Return to play. F10 opens the
 optional Quick Launch grid with direct access to all 33 stages. For the 3D
 engine, choose your original raw PC disc image (tested with a 2352-byte
-sector FROGGER.mdf). Keep both source locations available. No game data
+sector FROGGER.mdf). Keep the disc available if you use a symlink. No game data
 is distributed with the port.
 
 | Key | During a stage |
