@@ -1076,6 +1076,28 @@ static int get_window_display_refresh_hz(void) {
     return s_cached_disp_hz;
 }
 
+#ifdef __wasi__
+// Called by the Mac host at a frame boundary. Zero only queries menu state.
+int FroggerMacMenu(int command) {
+    extern int FroggerMacCheatState(void);
+    extern int FroggerMacPractice(void);
+    int allowed = !FroggerNet_IsActive() && !FroggerArcade_IsActive() &&
+                  (FroggerMacCheatState() & 64);
+    if (command == 30 || command == 60 || command == 120) {
+        g_frogger_cfg.interpolate_frames = command > 30;
+        g_frogger_cfg.target_render_fps = command;
+        s_next_deadline = s_last_interp_tick = 0;
+        s_logic_accum = 0;
+        if (!FroggerWin32_IsAutomatedQA())
+            FroggerWin32_CommitVideoField(VID_FIELD_RENDER_FPS);
+    } else if (allowed && command >= 1 && command <= 5) {
+        FroggerWin32_TriggerCheat(command);
+    }
+    return (FroggerWin32_GetRenderFps() << 8) | (FroggerMacPractice() ? 128 : 0) |
+           (allowed ? FroggerMacCheatState() : 0);
+}
+#endif
+
 void FroggerWin32_BeginLogicFrame(int game_running) {
     int logic_hz   = FroggerWin32_GetLogicHz();
     int render_fps = FroggerWin32_GetRenderFps();

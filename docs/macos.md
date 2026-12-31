@@ -15,10 +15,28 @@ It has its own progress. Classic keeps the previous bundle ID and preferences.
 The 3D editions share Engine/disc.bin (a raw image or symlink), engine save and completion log.
 The picker imports the log on return from gameplay. Settings are separate
 (local.ini for Classic and enhanced.ini for Enhanced) and seeded only once.
-Both run at 30 Hz. Enhanced resamples decoded PC RGBA textures at upload
+Both simulate gameplay at 30 Hz by default. Enhanced resamples decoded PC RGBA textures at upload
 using alpha-aware Catmull-Rom interpolation with local bounds to limit halos.
 It does not change on-disc data, geometry or create new source artwork.
 If the upscaler cannot allocate a buffer it uses the original texture.
+
+## Frame rate and cheats
+
+In either 3D edition, use **Frame Rate** in the macOS menu bar to choose
+30 (default), 60 or 120 FPS. The higher rates interpolate gameplay between
+simulation ticks. Menus and movies have their own timing. The display refresh
+rate and GPU workload can limit how many frames you see.
+
+Use **Cheats** on the level stack or in single-player gameplay to unlock
+zones or levels, toggle infinite lives, freeze the timer or disable collisions.
+Any cheat suspends campaign saves and completion logging for the rest of
+the engine session, even if toggled off. Press L while unpaused to restart
+the engine at the selector with your saved progress. Cheats are unavailable
+in 1981 Arcade. The original PC pause phrases also work, including
+`NO MORE ROAD SPLATS` for infinite lives.
+
+Run `python3 src/mac_engine/check_menu.py` after linking with a local
+build-native/disc.bin to test menu actions and measure both 3D profiles.
 
 ## 1981 Arcade
 
@@ -48,7 +66,7 @@ is distributed with the port.
 | Right Shift | Croak |
 | Apostrophe / semicolon | Rotate clockwise / counterclockwise where allowed |
 | Escape | Pause or go back |
-| L | Leave the current run for the rotating level selector |
+| L | Leave the current run for the rotating level selector while unpaused |
 | F10 | Leave the current run for Quick Launch |
 
 The PC defaults follow FROGGER.REG keyboard 0 and FRInput_default_key_map1

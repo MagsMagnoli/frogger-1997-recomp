@@ -1055,6 +1055,19 @@ MR_VOID GamePauseCreateFadePoly(MR_VOID)
 *
 *%%%**************************************************************************/
 
+#ifdef __wasi__
+// Remains set even after toggles are switched off. Restart to resume saving.
+static int mac_practice;
+int FroggerMacPractice(void) { return mac_practice; }
+int FroggerMacCheatState(void)
+{
+    return (Cheat_infinite_lives_toggle ? 2 : 0) |
+           (Cheat_time_toggle ? 16 : 0) |
+           (Cheat_collision_toggle ? 32 : 0) |
+           (Game_total_players <= 1 && (Game_running || Option_page_current == OPTIONS_PAGE_LEVEL_SELECT) ? 64 : 0);
+}
+#endif
+
 MR_VOID GameCheatModeCheck(MR_VOID)
 {
 
@@ -1114,6 +1127,9 @@ MR_VOID GameCheatModeCheck(MR_VOID)
 
 MR_VOID GameCheatModeToggleInfiniteLives(MR_VOID)
 {
+#ifdef __wasi__
+	mac_practice = 1;
+#endif
 	MRSNDPlaySound(SFX_GEN_FROG_CROAK, NULL, 0, 0);
 	if (Cheat_infinite_lives_toggle == TRUE)
 		{
@@ -1147,6 +1163,9 @@ MR_VOID GameCheatModeToggleInfiniteLives(MR_VOID)
 
 MR_VOID GameCheatModeUnlockAllZones(MR_VOID)
 {
+#ifdef __wasi__
+	mac_practice = 1;
+#endif
 	MRSNDPlaySound(SFX_GEN_FROG_CROAK, NULL, 0, 0);
 	DisplayHUDHelp(0, HUD_ITEM_HELP_ALL_ZONES_OPEN, 0, TRUE);
 
@@ -1209,6 +1228,9 @@ MR_VOID GameCheatModeUnlockAllZones(MR_VOID)
 
 MR_VOID GameCheatModeUnlockAllLevels(MR_VOID)
 {
+#ifdef __wasi__
+	mac_practice = 1;
+#endif
 	SEL_LEVEL_INFO* sel_level_info_ptr;
 
 	// Show info and play sound
@@ -1265,6 +1287,9 @@ MR_VOID GameCheatModeUnlockLevelZone(MR_ULONG level_id)
  */
 void FroggerWin32_TriggerCheat(int cheat_id)
 {
+#ifdef __wasi__
+	if (cheat_id >= 1 && cheat_id <= 5) mac_practice = 1;
+#endif
 	switch (cheat_id)
 		{
 		case 1:

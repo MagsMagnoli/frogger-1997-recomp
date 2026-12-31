@@ -68,6 +68,9 @@ static u32 textref(const void *s) {
   return *slot;
 }
 extern void macFocus(void);
+extern int macPendingCommand(void);
+extern void macMenus(int state);
+extern void macTestMenu(int command);
 static unsigned frameNo, firstLive;
 static int qa, drive;
 static const char *steps;
@@ -78,6 +81,7 @@ u32 w2c_env_MacStageFlags(struct w2c_env *ctx, u32 map) {
   uint64_t bit = UINT64_C(1) << map;
   return (completedMaps & bit) ? 7 : (accessibleMaps & bit) ? 6 : 0;
 }
+u32 w2c_env_FroggerSave_Write(struct w2c_env *, u32, u32);
 static int inputEvent(u32 addr) {
   SDL_Event ev;
   int rc = SDL_PollEvent(addr ? &ev : NULL);
@@ -87,7 +91,7 @@ static int inputEvent(u32 addr) {
       SDL_Scancode key = ev.key.keysym.scancode;
       if (key == SDL_SCANCODE_F10)
         exit(0);
-      if (key == SDL_SCANCODE_L)
+      if (key == SDL_SCANCODE_L && !w2c_core_FroggerWin32_GetQAPauseMode(&core))
         exit(42);
       if (*(u32 *)ptr(*w2c_core_Option_page_current(&core)) == 11) {
         if (key == SDL_SCANCODE_1)
@@ -105,6 +109,19 @@ static void present(u32 handleId) {
   static u32 pos;
   static u32 lastWin = ~0u;
   frameNo++;
+  const char *test = qa ? getenv("FROGGER_TEST_COMMAND") : NULL;
+  if (!qa || test) {
+    int command = macPendingCommand();
+    int state = w2c_core_FroggerMacMenu(&core, command);
+    macMenus(state);
+    if (test && frameNo == 150)
+      macTestMenu(atoi(test));
+    if (test && frameNo == 151) {
+      fprintf(stderr, "menu command=%d state=%d\n", command, state);
+      if ((state & 128) && w2c_env_FroggerSave_Write(NULL, 0, 1))
+        abort();
+    }
+  }
   if (frameNo == 1 && !qa) {
     if (enhanced)
       SDL_SetWindowTitle(ref(handleId), "Frogger Enhanced");
@@ -130,7 +147,7 @@ static void present(u32 handleId) {
       prevZ = z;
       prevLives = lives;
     }
-    if (!qa && !arcadeBoot &&
+    if (!qa && !arcadeBoot && !w2c_core_FroggerMacPractice(&core) &&
         w2c_core_FroggerWin32_GetQACheckpoints(&core) == 31) {
       u32 map = *(u32 *)ptr(*w2c_core_Game_map(&core));
       if (map != lastWin) {
@@ -146,6 +163,8 @@ static void present(u32 handleId) {
   SDL_GL_SwapWindow(ref(handleId));
 }
 u32 w2c_env_FroggerSave_Write(struct w2c_env *c, u32 p, u32 n) {
+  if (w2c_core_FroggerMacPractice(&core))
+    return 0;
   if (!n || p + n > core.w2c_memory.size)
     return 0;
   const char *name = qa ? "test.sav" : "campaign.sav";
