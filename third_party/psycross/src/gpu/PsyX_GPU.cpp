@@ -777,7 +777,27 @@ void DrawSplit(const GPUDrawSplit& split)
 
 	GR_SetBlendMode(split.blendMode);
 
-	GR_DrawTriangles(split.startVertex, split.numVerts / 3);
+#if USE_PGXP && defined(__wasi__)
+	// A split can contain both transformed vertices and screen-space
+	// primitives. Orthographic fallback vertices have a synthetic Z value
+	// and must never write it into the world's depth buffer.
+	if (g_cfg_pgxpZBuffer && split.blendMode == BM_NONE)
+	{
+		const int end = split.startVertex + (split.numVerts / 3) * 3;
+		for (int first = split.startVertex; first < end; )
+		{
+			bool world = g_vertexBuffer[first].scr_h > 100.0f;
+			int next = first + 3;
+			while (next < end && (g_vertexBuffer[next].scr_h > 100.0f) == world)
+				next += 3;
+			GR_EnableDepth(world);
+			GR_DrawTriangles(first, (next - first) / 3);
+			first = next;
+		}
+	}
+	else
+#endif
+		GR_DrawTriangles(split.startVertex, split.numVerts / 3);
 
 	if (split.debugText)
 		GR_PopDebugLabel();

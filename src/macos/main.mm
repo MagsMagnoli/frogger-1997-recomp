@@ -120,7 +120,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   std::vector<int> routes[5];
   int current, cursor;
   unsigned long long cleared;
-  BOOL picker, hints, testing, checkEngine;
+  BOOL picker, hints, testing, checkEngine, enterSelector;
   DiscPlayer *disc;
   NSTask *engine;
   std::unique_ptr<Retro> level;
@@ -145,6 +145,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
 }
 - (void)startIntro {
   [self.window makeFirstResponder:self];
+  enterSelector = self.engineURL != nil;
   [disc show:@"INTRO" on:self];
 }
 - (void)loadFolder:(NSString *)path {
@@ -254,7 +255,7 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
   checkEngine = YES;
   if (!self.engineURL)
     exit(2);
-  [self launchStage:1 arcadePlayers:players];
+  [self launchStage:players ? 1 : -1 arcadePlayers:players];
   if (!engine)
     exit(3);
 }
@@ -265,7 +266,7 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
   if (engine)
     return;
   if (!self.engineURL) {
-    [self selectStage:index];
+    if(index>=0)[self selectStage:index];
     return;
   }
   NSFileManager *fm = NSFileManager.defaultManager;
@@ -308,27 +309,85 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
   }
   NSString *config = enhancedEdition() ? @"enhanced.ini" : @"local.ini";
   NSURL *ini = [dir URLByAppendingPathComponent:config];
-  if (![fm fileExistsAtPath:ini.path] &&
-      ![fm copyItemAtURL:[NSBundle.mainBundle URLForResource:@"engine"
-                                               withExtension:@"ini"]
-                   toURL:ini
-                   error:&error]) {
-    [NSApp presentError:error];
-    return;
+  NSURL *defaults = [NSBundle.mainBundle URLForResource:@"engine"
+                                          withExtension:@"ini"];
+  if (![fm fileExistsAtPath:ini.path]) {
+    if (![fm copyItemAtURL:defaults toURL:ini error:&error]) {
+      [NSApp presentError:error];
+      return;
+    }
+  } else {
+    // Only migrate the shipped prototype bindings. Leave customized input
+    // profiles and every other section of the user's INI intact.
+    NSString *old = [NSString stringWithContentsOfURL:ini
+                                             encoding:NSUTF8StringEncoding
+                                                error:&error];
+    if (!old) {
+      [NSApp presentError:error];
+      return;
+    }
+    NSString *prototype =
+        @"kb_superjump = 44\nkb_tongue = 29\nkb_croak = 27\nkb_cam_left = "
+        @"20\nkb_cam_right = 8\nkb_pause = 40\nkb_back = 229\nkb_select = 41\n";
+    if ([old containsString:prototype]) {
+      NSString *stock = [NSString stringWithContentsOfURL:defaults
+                                                 encoding:NSUTF8StringEncoding
+                                                    error:&error];
+      if (!stock) {
+        [NSApp presentError:error];
+        return;
+      }
+      NSRange start = [stock rangeOfString:@"kb_superjump = "],
+              end = [stock rangeOfString:@"pad_up = "];
+      if (start.location != NSNotFound && end.location != NSNotFound &&
+          end.location > start.location) {
+        NSString *keys = [stock
+            substringWithRange:NSMakeRange(start.location,
+                                           end.location - start.location)];
+        NSString *updated = [old stringByReplacingOccurrencesOfString:prototype
+                                                           withString:keys];
+        updated =
+            [updated stringByReplacingOccurrencesOfString:@"pgxp_zbuffer = 0"
+                                               withString:@"pgxp_zbuffer = 1"];
+        updated =
+            [updated stringByReplacingOccurrencesOfString:@"pgxp_texcorr = 0"
+                                               withString:@"pgxp_texcorr = 1"];
+        if (![updated writeToURL:ini
+                      atomically:YES
+                        encoding:NSUTF8StringEncoding
+                           error:&error]) {
+          [NSApp presentError:error];
+          return;
+        }
+      }
+    }
   }
   NSTask *task = [NSTask new];
   task.executableURL = self.engineURL;
   task.currentDirectoryURL = dir;
-  task.arguments = @[
-    @"--ini", config, @"--disc", @"disc.bin", @"--windowed", @"--map",
-    @(discMaps[index]).stringValue
-  ];
+  NSArray *base = @[ @"--ini", config, @"--disc", @"disc.bin", @"--windowed" ];
+  task.arguments = index < 0 ? [base arrayByAddingObject:@"--level-select"]
+                             : [base arrayByAddingObjectsFromArray:@[
+                                 @"--map", @(discMaps[index]).stringValue
+                               ]];
   if (players)
     task.arguments = @[
       @"--ini", config, @"--disc", @"disc.bin", @"--windowed", @"--boot-arcade",
       @"--players", @(players).stringValue
     ];
   NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
+  // Carry earlier picker checkmarks into the retail selector without
+  // replacing the game's own unlocks, high scores, or golden frogs.
+  uint64_t completedBits = 0, available = 0;
+  for (int i = 0; i < 33; i++) {
+    if (!(cleared & (1ULL << i)))
+      continue;
+    completedBits |= 1ULL << discMaps[i];
+    if (i + 1 < 33 && stages[i + 1].number != 1)
+      available |= 1ULL << discMaps[i + 1];
+  }
+  env[@"FROGGER_COMPLETED"] = @(completedBits).stringValue;
+  env[@"FROGGER_ACCESSIBLE"] = @(available).stringValue;
   if (enhancedEdition())
     env[@"FROGGER_ENHANCED"] = @"1";
   else
@@ -349,8 +408,9 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
     return;
   }
   engine = task;
-  if (!players) current = cursor = index;
-  if (!checkEngine && !players)
+  if (!players && index >= 0)
+    current = cursor = index;
+  if (!checkEngine && !players && index >= 0)
     [NSUserDefaults.standardUserDefaults setInteger:index
                                              forKey:@"CurrentStage"];
   [disc update:0 active:NO];
@@ -377,6 +437,12 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
     cursor = (current + 1) % 33;
   int status = engine.terminationStatus;
   engine = nil;
+  if (status >= 42 && status <= 44 && !checkEngine) {
+    [self launchStage:-1 arcadePlayers:status - 42];
+    if (engine)
+      return;
+    status = 0;
+  }
   [NSApp activateIgnoringOtherApps:YES];
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:self];
@@ -413,6 +479,11 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
   [disc update:song active:self.window.isKeyWindow && (picker || !paused)];
   if (disc.showing)
     return;
+  if (enterSelector) {
+    enterSelector = NO;
+    [self launchStage:-1 arcadePlayers:0];
+    return;
+  }
   if (picker || !started ||
       (quest ? quest->over() || quest->paused : game->over() || game->paused))
     return;
@@ -517,7 +588,10 @@ static NSRect arcadeButton(int players) {
     }
   }
   if (key == 37 || key == 53) {
-    if(picker && self.engineURL)return;
+    if (picker && self.engineURL) {
+      [self launchStage:-1 arcadePlayers:0];
+      return;
+    }
     picker = !picker;
     cursor = current;
     return;
@@ -612,7 +686,7 @@ static NSRect arcadeButton(int players) {
   label(@"FROGGER", 48, 34, 42, 0xacf564);
   label(editionName().uppercaseString, 270, 51, 21,
         enhancedEdition() ? 0x71e0ef : 0xffdf82);
-  label(@"CHOOSE A LEVEL", 50, 89, 16, 0x99b8ca);
+  label(self.engineURL ? @"QUICK LAUNCH" : @"CHOOSE A LEVEL", 50, 89, 16, 0x99b8ca);
   if (self.engineURL) {
     label(@"1981 ARCADE", 305, 90, 16, 0xffdf82);
     for (int players = 1; players <= 2; players++) {
@@ -646,8 +720,8 @@ static NSRect arcadeButton(int players) {
     if (done)
       label(@"✓", x + 62, y + 11, 22, i == cursor ? 0x0b1423 : 0xaff674);
   }
-  label(self.engineURL ? @"Return  Play 3D    ·    Arrows  Hop    Space  "
-                         @"Superjump    L  Levels"
+  label(self.engineURL ? @"L  Level select   ·   Return  Launch   ·   In game  "
+                         @"Return  Superhop   Esc  Pause"
                        : @"Click or press Return to play    ·    Esc to resume "
                          @"   ·    Space to "
                          @"skip movies",
@@ -779,6 +853,8 @@ static NSRect arcadeButton(int players) {
   [t scaleBy:scale];
   [t concat];
   if (picker) {
+    if (enterSelector || engine)
+      return;
     [self drawPicker];
     return;
   }
@@ -970,6 +1046,8 @@ int main(int argc, const char **argv) {
     else if (argc == 3 && !strcmp(argv[1], "--test-arcade") &&
              (atoi(argv[2]) == 1 || atoi(argv[2]) == 2))
       [view testEngine:atoi(argv[2])];
+    else if (argc == 2 && !strcmp(argv[1], "--level-select"))
+      [view launchStage:-1 arcadePlayers:0];
     else if (argc == 3 && !strcmp(argv[1], "--stage") && atoi(argv[2]) >= 1 &&
              atoi(argv[2]) <= 33)
       [view playStage:atoi(argv[2]) - 1];

@@ -121,6 +121,17 @@ void FroggerInput_SetPlayerDefaults(FroggerPlayerInputCfg* cfg, int player) {
             cfg->kb_keys[FROGGER_ACT_DOWN]      = SDL_SCANCODE_DOWN;
             cfg->kb_keys[FROGGER_ACT_LEFT]      = SDL_SCANCODE_LEFT;
             cfg->kb_keys[FROGGER_ACT_RIGHT]     = SDL_SCANCODE_RIGHT;
+#ifdef __wasi__
+            // Retail PC keyboard 0 (FROGGER.REG and FRInput_default_key_map1).
+            cfg->kb_keys[FROGGER_ACT_SUPERJUMP] = SDL_SCANCODE_RETURN;
+            cfg->kb_keys[FROGGER_ACT_TONGUE]    = SDL_SCANCODE_RCTRL;
+            cfg->kb_keys[FROGGER_ACT_CROAK]     = SDL_SCANCODE_RSHIFT;
+            cfg->kb_keys[FROGGER_ACT_CAM_LEFT]  = SDL_SCANCODE_APOSTROPHE;
+            cfg->kb_keys[FROGGER_ACT_CAM_RIGHT] = SDL_SCANCODE_SEMICOLON;
+            cfg->kb_keys[FROGGER_ACT_PAUSE]     = SDL_SCANCODE_ESCAPE;
+            cfg->kb_keys[FROGGER_ACT_BACK]      = SDL_SCANCODE_BACKSPACE;
+            cfg->kb_keys[FROGGER_ACT_SELECT]    = SDL_SCANCODE_UNKNOWN;
+#else
             cfg->kb_keys[FROGGER_ACT_SUPERJUMP] = SDL_SCANCODE_SPACE;
             cfg->kb_keys[FROGGER_ACT_TONGUE]    = SDL_SCANCODE_Z;
             cfg->kb_keys[FROGGER_ACT_CROAK]     = SDL_SCANCODE_X;
@@ -129,6 +140,7 @@ void FroggerInput_SetPlayerDefaults(FroggerPlayerInputCfg* cfg, int player) {
             cfg->kb_keys[FROGGER_ACT_PAUSE]     = SDL_SCANCODE_RETURN;
             cfg->kb_keys[FROGGER_ACT_BACK]      = SDL_SCANCODE_LSHIFT;
             cfg->kb_keys[FROGGER_ACT_SELECT]    = SDL_SCANCODE_ESCAPE;
+#endif
             break;
         case 1:
             cfg->device_mode = INPUT_DEV_AUTO;
@@ -319,6 +331,17 @@ static uint16_t read_player_keyboard_mask(int player, const Uint8* ks, int numke
             mask |= action_to_psx_bit(a);
         }
     }
+#ifdef __wasi__
+    // Apple compact keyboards have no right Control. Respect custom remaps.
+    if (player == 0 && c->kb_keys[FROGGER_ACT_TONGUE] == SDL_SCANCODE_RCTRL &&
+        SDL_SCANCODE_LCTRL < numkeys && ks[SDL_SCANCODE_LCTRL])
+        mask |= MR_IPPSX_SQUARE;
+    if (player == 0 && c->kb_keys[FROGGER_ACT_PAUSE] == SDL_SCANCODE_ESCAPE &&
+        SDL_SCANCODE_ESCAPE < numkeys && ks[SDL_SCANCODE_ESCAPE] && !Game_running) {
+        mask &= ~MR_IPPSX_START;
+        mask |= MR_IPPSX_TRIANGLE;
+    }
+#endif
     /* Convenience WASD alias for P1 only when P1 uses default Arrow keys and W/A/S/D aren't bound elsewhere */
     if (player == 0 &&
         c->kb_keys[FROGGER_ACT_UP]    == SDL_SCANCODE_UP &&

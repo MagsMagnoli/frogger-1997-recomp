@@ -71,13 +71,31 @@ extern void macFocus(void);
 static unsigned frameNo, firstLive;
 static int qa, drive;
 static const char *steps;
+static uint64_t completedMaps, accessibleMaps;
+u32 w2c_env_MacStageFlags(struct w2c_env *ctx, u32 map) {
+  if (map >= 64)
+    return 0;
+  uint64_t bit = UINT64_C(1) << map;
+  return (completedMaps & bit) ? 7 : (accessibleMaps & bit) ? 6 : 0;
+}
 static int inputEvent(u32 addr) {
   SDL_Event ev;
   int rc = SDL_PollEvent(addr ? &ev : NULL);
   if (rc && addr) {
-    if (ev.type == SDL_KEYDOWN && (ev.key.keysym.scancode == SDL_SCANCODE_F10 ||
-                                   ev.key.keysym.scancode == SDL_SCANCODE_L))
-      exit(0);
+    if (ev.type == SDL_KEYDOWN && !ev.key.repeat &&
+        !(ev.key.keysym.mod & (KMOD_GUI | KMOD_ALT))) {
+      SDL_Scancode key = ev.key.keysym.scancode;
+      if (key == SDL_SCANCODE_F10)
+        exit(0);
+      if (key == SDL_SCANCODE_L)
+        exit(42);
+      if (*(u32 *)ptr(*w2c_core_Option_page_current(&core)) == 11) {
+        if (key == SDL_SCANCODE_1)
+          exit(43);
+        if (key == SDL_SCANCODE_2)
+          exit(44);
+      }
+    }
     memcpy(ptr(addr), &ev, sizeof(ev));
   }
   return rc;
@@ -166,6 +184,19 @@ static u32 keyboard(u32 n) {
     memcpy(ptr(n), &size, 4);
   memcpy(ptr(buf), state, size);
   Uint8 *keys = ptr(buf);
+  if (qa && getenv("FROGGER_TEST_MENU")) {
+    const char *sequence = getenv("FROGGER_TEST_MENU");
+    if (frameNo < strlen(sequence)) {
+      const char *dirs = "RLDU";
+      const char *dir = strchr(dirs, sequence[frameNo]);
+      if (dir)
+        keys[SDL_SCANCODE_RIGHT + (dir - dirs)] = 1;
+      if (sequence[frameNo] == 'E')
+        keys[SDL_SCANCODE_RETURN] = 1;
+      if (sequence[frameNo] == 'P')
+        keys[SDL_SCANCODE_ESCAPE] = 1;
+    }
+  }
   if (qa && steps && firstLive && frameNo >= firstLive) {
     unsigned i = frameNo - firstLive;
     if (i < strlen(steps)) {
@@ -358,6 +389,10 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "--boot-arcade") ||
         !strcmp(argv[i], "--boot-arcade-stage"))
       arcadeBoot = 1;
+  if (getenv("FROGGER_COMPLETED"))
+    completedMaps = strtoull(getenv("FROGGER_COMPLETED"), NULL, 10);
+  if (getenv("FROGGER_ACCESSIBLE"))
+    accessibleMaps = strtoull(getenv("FROGGER_ACCESSIBLE"), NULL, 10);
   enhanced = getenv("FROGGER_ENHANCED") != NULL;
   qa = getenv("FROGGER_TEST_HIDDEN") != NULL;
   if (qa)

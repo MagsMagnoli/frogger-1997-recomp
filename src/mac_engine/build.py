@@ -172,7 +172,7 @@ sp.run(
         *objs,
         "-o",
         out / "core.wasm",
-        "-Wl,--allow-undefined,--export=FroggerWin32_GetQACheckpoints,--export=FroggerWin32_GetQAPlayableReached,--export=FroggerWin32_GetQALives,--export=FroggerWin32_GetQAFrogPos,--export=Game_map,--initial-memory=268435456,-z,stack-size=16777216,--export=malloc,--export=free",
+        "-Wl,--allow-undefined,--export=FroggerWin32_GetQACheckpoints,--export=FroggerWin32_GetQAPlayableReached,--export=FroggerWin32_GetQALives,--export=FroggerWin32_GetQAFrogPos,--export=Option_page_current,--export=Game_map,--initial-memory=268435456,-z,stack-size=16777216,--export=malloc,--export=free",
         "-lwasi-emulated-process-clocks",
     ],
     check=True,

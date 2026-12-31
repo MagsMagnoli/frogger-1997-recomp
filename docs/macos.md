@@ -23,7 +23,7 @@ If the upscaler cannot allocate a buffer it uses the original texture.
 ## 1981 Arcade
 
 In Classic 3D or Enhanced, press **1** for Solo or **2** for Take turns
-at the stage picker. You can also click the matching 1981 Arcade button.
+at the rotating level selector. F10 opens Quick Launch with clickable Arcade buttons.
 Both players use the same arrows. A lost life hands the keyboard to the
 other player while they have lives left. Watch for the 1 UP or 2 UP banner.
 The game tracks scores, lives, stages and rescued frogs separately for
@@ -32,9 +32,10 @@ the 33 single-player campaign stages.
 
 ## 3D controls
 
-The Cocoa launcher offers all 33 retail single-player stages. Choose the PC
+The 3D apps open the engine’s rotating level selector after the intro. Choose the PC
 Game Files directory containing frogger.exe and frogpsx.mwd on first launch.
-Select a stage with the arrows and Return or click its number. For the 3D
+Use Up and Down, Return to preview, then Return to play. F10 opens the
+optional Quick Launch grid with direct access to all 33 stages. For the 3D
 engine, choose your original raw PC disc image (tested with a 2352-byte
 sector FROGGER.mdf). Keep both source locations available. No game data
 is distributed with the port.
@@ -42,11 +43,19 @@ is distributed with the port.
 | Key | During a stage |
 | --- | --- |
 | Arrows | Hop |
-| Space | Superjump |
-| Z / X | Tongue / croak |
-| Q / E | Rotate camera where allowed |
-| Return | Pause |
-| L or F10 | Leave the current run and return to the picker |
+| Return | Superhop or confirm |
+| Right Control | Tongue (left Control also works on compact keyboards) |
+| Right Shift | Croak |
+| Apostrophe / semicolon | Rotate clockwise / counterclockwise where allowed |
+| Escape | Pause or go back |
+| L | Leave the current run for the rotating level selector |
+| F10 | Leave the current run for Quick Launch |
+
+The PC defaults follow FROGGER.REG keyboard 0 and FRInput_default_key_map1
+in src/game/PROJECT.C. Existing prototype key sets are migrated on launch.
+The game uses depth testing on projected polygons only, leaving flat
+overlays in draw order. Animated PC map textures use the current frame’s
+limits so texture coordinates cannot wrap into the neighboring page.
 
 The engine runs the upstream game code, including its camera, collision,
 entity scripts and platform movement. The default is 30 Hz with seven
@@ -127,12 +136,14 @@ python3 src/mac_engine/check.py
 python3 src/mac_engine/check.py --enhanced
 python3 src/mac_engine/check.py --checkpoints
 python3 src/mac_engine/check_arcade.py
+python3 src/mac_engine/check_selector.py
 ```
 
 Skip the link command if the image is already linked. CTest covers the
 prototype, PsyCross smoke test and optional imported media. The packaged
 test checks launcher handoff, 180 rendered frames and return to the picker.
-The Python tests use hidden windows and isolated saves. The first sends
+The selector test checks preview, level start with seven lives, Return, Escape
+and the Volcano 1 gear texture in both render profiles. The Python tests use hidden windows and isolated saves. The first sends
 Up through the keyboard mapper, checks movement and heap health, then
 tests a turtle ride and traffic death with respawn in Retro 1.
 The enhanced run checks that the same tests pass with texture upscaling enabled.

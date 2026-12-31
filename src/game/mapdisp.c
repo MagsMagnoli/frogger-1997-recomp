@@ -2638,9 +2638,19 @@ MR_VOID	MapRenderG2s(POLY_NODE*	poly_node)
 *
 *%%%**************************************************************************/
 
+#ifdef FROGGER_WIN32_PORT
+static MR_UBYTE MapFrameCoord(int origin, int offset, int limit)
+{
+	return (MR_UBYTE)(origin + (offset < limit ? offset : limit));
+}
+#endif
+
 MR_VOID	MapUpdateAnimatedPolys(MR_VOID)
 {
 #ifdef MAP_TEXTURE_ANIMATION
+#ifdef FROGGER_WIN32_PORT
+	extern int FroggerWin32_IsPcDisc(void);
+#endif
 	MR_LONG			i, c;
 	MR_UBYTE		bu, bv;
 	MAP_ANIM*		map_anim;
@@ -2702,12 +2712,37 @@ MR_VOID	MapUpdateAnimatedPolys(MR_VOID)
 		c			= map_anim->ma_numpolys;
 		if (c)
 			{
+#ifdef FROGGER_WIN32_PORT
+			// Keep scrolling UV animations on their original path.
+			int pc_frame = (map_anim->ma_flags & (MAP_ANIM_TEXTURE | MAP_ANIM_UV)) == MAP_ANIM_TEXTURE &&
+				FroggerWin32_IsPcDisc();
+#endif
 			MR_ASSERT(map_anim->ma_texture);
 			bu = map_anim->ma_texture->te_u0 + map_anim->ma_ofs_u;
 			bv = map_anim->ma_texture->te_v0 + map_anim->ma_ofs_v;
 			while(c--)
 				{
 				// Write new UVs back to map poly
+#ifdef FROGGER_WIN32_PORT
+				// A PC animation frame can end at the 256-texel page edge.
+				// Adding the first frame's width can wrap U to zero and
+				// carry into V (or the next vertex) in the PSX packed add.
+				if (pc_frame)
+					{
+					MAP_FT4* dst = (MAP_FT4*)map_uv_info->mu_map_poly;
+					MR_TEXTURE* tex = map_anim->ma_texture;
+					dst->mp_u0 = MapFrameCoord(bu, map_uv_info->mu_u0, tex->te_w);
+					dst->mp_v0 = MapFrameCoord(bv, map_uv_info->mu_v0, tex->te_h);
+					dst->mp_u1 = MapFrameCoord(bu, map_uv_info->mu_u1, tex->te_w);
+					dst->mp_v1 = MapFrameCoord(bv, map_uv_info->mu_v1, tex->te_h);
+					dst->mp_u2 = MapFrameCoord(bu, map_uv_info->mu_u2, tex->te_w);
+					dst->mp_v2 = MapFrameCoord(bv, map_uv_info->mu_v2, tex->te_h);
+					dst->mp_u3 = MapFrameCoord(bu, map_uv_info->mu_u3, tex->te_w);
+					dst->mp_v3 = MapFrameCoord(bv, map_uv_info->mu_v3, tex->te_h);
+					}
+				else
+#endif
+				{
 #ifdef PSX
 				us = bu + (bv << 8);
 				*(MR_USHORT*)&((MAP_FT4*)map_uv_info->mu_map_poly)->mp_u0 = *(MR_USHORT*)&map_uv_info->mu_u0 + us;
@@ -2728,6 +2763,7 @@ MR_VOID	MapUpdateAnimatedPolys(MR_VOID)
 				((MAP_FT4*)map_uv_info->mu_map_poly)->mp_u3 = map_uv_info->mu_u3 + bu;
 				((MAP_FT4*)map_uv_info->mu_map_poly)->mp_v3 = map_uv_info->mu_v3 + bv;
 #endif
+				}
 				if (map_anim->ma_flags & MAP_ANIM_TEXTURE)
 					{
 					// Copy new tpage and clut

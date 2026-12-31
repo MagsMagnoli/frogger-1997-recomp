@@ -223,6 +223,12 @@ MR_VOID	main(MR_VOID)
 		extern MR_VOID FroggerWin32_AutoLoadSave(MR_VOID);
 		FroggerWin32_SnapshotFactoryHighScores();
 		FroggerWin32_AutoLoadSave();
+#ifdef __wasi__
+        // Merge earlier Mac completions without replacing the engine save.
+        extern unsigned MacStageFlags(unsigned map);
+        for (SEL_LEVEL_INFO *level = Sel_arcade_levels; level->li_library_id != -1; ++level)
+            level->li_flags |= MacStageFlags(level->li_library_id);
+#endif
 	}
 #endif
 	// Setup Effect pointers etc.....
@@ -312,6 +318,8 @@ MR_VOID	main(MR_VOID)
 			Game_total_players		= 1;
 			Sel_mode				= SEL_MODE_ARCADE;
 			Option_page_current		= OPTIONS_PAGE_LEVEL_SELECT;
+            // Direct level select skips the main menu's new-game initialization.
+            GameInitialise();
 			MRShowDisplay();
 			}
 		else
