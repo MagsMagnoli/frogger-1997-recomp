@@ -1,3 +1,4 @@
+#include "campaign.hpp"
 #include "models.hpp"
 #include "retro.hpp"
 #import <Cocoa/Cocoa.h>
@@ -102,6 +103,15 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   return sound;
 }
 @interface Board : NSView {
+  std::unique_ptr<Archive> archive;
+  std::unique_ptr<Field> field;
+  std::unique_ptr<Quest> quest;
+  NSDictionary *tiles;
+  NSImage *minimap;
+  std::vector<int> routes[5];
+  int current, cursor;
+  unsigned long long cleared;
+  BOOL picker, hints, testing;
   std::unique_ptr<Retro> level;
   std::unique_ptr<Play> game;
   NSImage *road, *grass, *water;
@@ -121,7 +131,8 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   return YES;
 }
 - (void)loadFolder:(NSString *)path {
-  Archive a(path.fileSystemRepresentation);
+  archive = std::make_unique<Archive>(path.fileSystemRepresentation);
+  auto &a = *archive;
   level = std::make_unique<Retro>(a.load("ORG1.MAP"));
   game = std::make_unique<Play>(*level);
   auto v = a.load("ORG_VRAM.VLO");
@@ -154,74 +165,362 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   road = tile(v, 197);
   grass = tile(v, 99);
   water = tile(v, 266);
+  lanes[7] = models.render(387, 0, -1);
+  cleared =
+      [NSUserDefaults.standardUserDefaults integerForKey:@"RescuedStages"];
+  testing = NSProcessInfo.processInfo.arguments.count > 1 &&
+            [NSProcessInfo.processInfo.arguments[1] isEqualToString:@"--test"];
+  int index = testing ? 0
+                      : int([NSUserDefaults.standardUserDefaults
+                            integerForKey:@"CurrentStage"]);
+  [self selectStage:index >= 0 && index < 33 ? index : 0];
+  picker = YES;
+}
+- (void)selectStage:(int)index {
+  auto &spec = stages.at(index);
+  std::string key = std::string(spec.code) + ".MAP";
+  auto bytes = archive->load(key);
+  if (index < 5) {
+    auto next = std::make_unique<Retro>(bytes);
+    game = std::make_unique<Play>(*next);
+    level = std::move(next);
+    quest.reset();
+    field.reset();
+  } else {
+    auto next = std::make_unique<Field>(bytes, archive->remaps[key]);
+    auto vlo = archive->load(key.substr(0, 3) + "_VRAM.VLO");
+    NSMutableDictionary *images = [NSMutableDictionary dictionary];
+    for (auto &c : next->terrain)
+      if (c.texture >= 0 && !images[@(c.texture)]) {
+        @autoreleasepool {
+          try {
+            images[@(c.texture)] = tile(vlo, c.texture);
+          } catch (const std::runtime_error &) {
+            c.texture = -1;
+          }
+        }
+      }
+    tiles = images;
+    minimap =
+        [[NSImage alloc] initWithSize:NSMakeSize(next->w * 3, next->h * 3)];
+    [minimap lockFocus];
+    [color(0x537387) setFill];
+    for (int p = 0; p < next->w * next->h; p++)
+      if (next->safe(p))
+        NSRectFill(NSMakeRect((p % next->w) * 3, (p / next->w) * 3, 3, 3));
+    [minimap unlockFocus];
+    quest = std::make_unique<Quest>(*next);
+    field = std::move(next);
+    for (int i = 0; i < 5; i++)
+      routes[i] = field->distances(field->goals[i], false);
+  }
+  self.needsDisplay = YES;
+  current = cursor = index;
+  started = NO;
+  picker = NO;
+  if (self.window)
+    self.window.title = [NSString
+        stringWithFormat:@"Frogger  •  %s %02d", spec.world, spec.number];
+  if (!testing)
+    [NSUserDefaults.standardUserDefaults setInteger:index
+                                             forKey:@"CurrentStage"];
 }
 - (void)tick:(NSTimer *)timer {
   double now = NSProcessInfo.processInfo.systemUptime;
   double dt = std::min(.05, now - last);
   last = now;
-  if (!self.window.isKeyWindow && started && !game->over())
-    game->paused = true;
-  int lives = game->lives, saved = game->saved, row = game->row;
-  double remaining = game->seconds;
-  if (started)
-    while (dt > 0) {
-      double s = std::min(dt, .01);
-      game->step(s);
-      dt -= s;
-    }
-  if (!muted && game->lives != lives)
-    [(remaining <= dt ? timeout : row >= 8 && row <= 12 ? drown : fail) play];
-  if (!muted && game->saved != saved)
-    [(game->saved == 31 ? complete : rescue) play];
+  if (picker || !started ||
+      (quest ? quest->over() || quest->paused : game->over() || game->paused))
+    return;
+  {
+    auto advance = [&](auto &g, int row) {
+      if (!self.window.isKeyWindow && !g.over())
+        g.paused = true;
+      int lives = g.lives, saved = g.saved;
+      double remaining = g.seconds;
+      for (double left = dt; left > 0; left -= .01)
+        g.step(std::min(.01, left));
+      if (!muted && g.lives != lives)
+        [(remaining <= dt         ? timeout
+          : row >= 8 && row <= 12 ? drown
+                                  : fail) play];
+      if (g.saved != saved) {
+        if (!muted)
+          [(g.saved == 31 ? complete : rescue) play];
+        if (g.saved == 31) {
+          auto defaults = NSUserDefaults.standardUserDefaults;
+          cleared |=
+              [defaults integerForKey:@"RescuedStages"] | (1ULL << current);
+          [defaults setInteger:cleared forKey:@"RescuedStages"];
+        }
+      }
+    };
+    if (quest)
+      advance(*quest, -1);
+    else
+      advance(*game, game->row);
+  }
   self.needsDisplay = YES;
 }
-- (void)keyDown:(NSEvent *)e {
-  auto &g = *game;
-  if (e.isARepeat)
+- (void)mouseDown:(NSEvent *)e {
+  if (!picker)
     return;
-  double before = g.hop;
-  switch (e.keyCode) {
-  case 46:
+  NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+  double scale =
+      std::min(self.bounds.size.width / 900., self.bounds.size.height / 856.);
+  double x = (p.x - self.bounds.size.width / 2) / scale + 450,
+         y = (p.y - self.bounds.size.height / 2) / scale + 428;
+  int row = -1;
+  for (int i = 0; i < int(stages.size()); i++) {
+    int n = stages[i].number;
+    if (n == 1)
+      row++;
+    if (NSPointInRect(NSMakePoint(x, y), NSMakeRect(294 + 111 * (n - 1),
+                                                    136 + 73 * row, 98, 54))) {
+      [self selectStage:i];
+      return;
+    }
+  }
+}
+- (void)keyDown:(NSEvent *)e {
+  self.needsDisplay = YES;
+  int key = e.keyCode;
+  if (e.isARepeat && (key < 123 || key > 126))
+    return;
+  if (key == 37 || key == 53) {
+    picker = !picker;
+    cursor = current;
+    return;
+  }
+  if (picker) {
+    if (key == 36 || key == 49) {
+      [self selectStage:cursor];
+      return;
+    }
+    int count = int(stages.size());
+    int col = stages[cursor].number;
+    if (key == 123 || key == 0)
+      cursor = (cursor + count - 1) % count;
+    if (key == 124 || key == 2)
+      cursor = (cursor + 1) % count;
+    if (key == 126 || key == 13 || key == 125 || key == 1) {
+      int d = key == 126 || key == 13 ? -1 : 1;
+      cursor += 1 - col;
+      do {
+        cursor = (cursor + count + d) % count;
+      } while (stages[cursor].number != 1);
+      while (cursor + 1 < count && stages[cursor + 1].number > 1 &&
+             stages[cursor].number < col)
+        cursor++;
+    }
+    return;
+  }
+  if (key == 46) {
     muted = !muted;
     if (muted)
       for (NSSound *sound in @[ jump, fail, rescue, complete, timeout, drown ])
         [sound stop];
     return;
-  case 15:
-    game = std::make_unique<Play>(*level);
-    started = NO;
-    return;
-  case 49:
-  case 53:
-    if (started)
-      g.paused = !g.paused;
-    else
-      started = YES;
-    return;
-  case 123:
-  case 0:
-    g.move(-1, 0);
-    break;
-  case 124:
-  case 2:
-    g.move(1, 0);
-    break;
-  case 125:
-  case 1:
-    g.move(0, -1);
-    break;
-  case 126:
-  case 13:
-    g.move(0, 1);
-    break;
-  default:
+  }
+  if (key == 4) {
+    hints = !hints;
     return;
   }
-  if (!muted && g.hop > before) {
-    [jump stop];
-    [jump play];
+  if (key == 15) {
+    [self selectStage:current];
+    return;
   }
-  started = YES;
+  if (key == 36 && (quest ? quest->over() : game->over())) {
+    if ((quest ? quest->saved : game->saved) == 31) {
+      if (current + 1 == int(stages.size())) {
+        picker = YES;
+        cursor = 0;
+        return;
+      }
+      [self selectStage:current + 1];
+    } else
+      [self selectStage:current];
+    return;
+  }
+  auto input = [&](auto &g) {
+    if (key == 49 || key == 36) {
+      if (started)
+        g.paused = !g.paused;
+      else
+        started = YES;
+      return;
+    }
+    if (g.over() || g.paused)
+      return;
+    double before = g.hop;
+    switch (key) {
+    case 123:
+    case 0:
+      g.move(-1, 0);
+      break;
+    case 124:
+    case 2:
+      g.move(1, 0);
+      break;
+    case 125:
+    case 1:
+      g.move(0, -1);
+      break;
+    case 126:
+    case 13:
+      g.move(0, 1);
+      break;
+    default:
+      return;
+    }
+    if (!muted && g.hop > before) {
+      [jump stop];
+      [jump play];
+    }
+    started = YES;
+  };
+  if (quest)
+    input(*quest);
+  else
+    input(*game);
+}
+- (void)drawPicker {
+  label(@"FROGGER", 48, 34, 42, 0xacf564);
+  label(@"CHOOSE A LEVEL", 50, 89, 16, 0x99b8ca);
+  label([NSString stringWithFormat:@"%02d / 33  CLEARED",
+                                   __builtin_popcountll(cleared)],
+        621, 57, 21, 0xffdf82);
+  int row = -1;
+  for (int i = 0; i < int(stages.size()); i++) {
+    auto &s = stages[i];
+    if (s.number == 1) {
+      row++;
+      box(46, 131 + 73 * row, 808, 64, 0x132339, 10);
+      box(46, 142 + 73 * row, 5, 42, s.color, 2);
+      label([NSString stringWithFormat:@"%02d", row + 1], 71, 151 + 73 * row,
+            17, s.color);
+      label(@(s.world), 124, 149 + 73 * row, 21, 0xeef5ff);
+    }
+    int x = 294 + 111 * (s.number - 1), y = 136 + 73 * row;
+    bool done = cleared & (1ULL << i);
+    box(x, y, 98, 54, i == cursor ? s.color : 0x21354c, 8);
+    label([NSString stringWithFormat:@"%02d", s.number], x + 18, y + 13, 21,
+          i == cursor ? 0x0b1423 : 0xe9f2f8);
+    if (done)
+      label(@"✓", x + 62, y + 11, 22, i == cursor ? 0x0b1423 : 0xaff674);
+  }
+  label(@"Click a level or use arrows and Return     ·     Esc to resume", 50,
+        803, 17, 0xa4bed4);
+}
+- (void)drawField {
+  auto &f = *field;
+  auto &q = *quest;
+  double t = q.hop / .13;
+  double cx = (q.pos % f.w) * (1 - t) + (q.prev % f.w) * t,
+         cz = (q.pos / f.w) * (1 - t) + (q.prev / f.w) * t;
+  auto sx = [&](double x) { return 369 + (x - cx) * 42; };
+  auto sy = [&](double z) { return 460 - (z - cz) * 42; };
+  box(30, 96, 678, 728, 0x101f30);
+  NSGradient *background = [[NSGradient alloc]
+      initWithStartingColor:[color(stages[current].color)
+                                colorWithAlphaComponent:.15]
+                endingColor:[color(stages[current].color)
+                                colorWithAlphaComponent:.025]];
+  [background drawInRect:NSMakeRect(30, 96, 678, 728) angle:90];
+  [NSGraphicsContext saveGraphicsState];
+  NSRectClip(NSMakeRect(30, 96, 678, 728));
+  for (int j = int(cz) - 10; j <= int(cz) + 10; j++)
+    for (int i = int(cx) - 9; i <= int(cx) + 9; i++) {
+      int p = f.index(i, j);
+      if (p < 0)
+        continue;
+      auto cell = f.terrain[p];
+      if (cell.kind == Field::Void)
+        continue;
+      double x = round(sx(i)), y = round(sy(j));
+      if (cell.kind == Field::Hazard) {
+        box(x - 21, y - 21, 42, 42, 0x481f37);
+        NSImage *texture = tiles[@(cell.texture)];
+        if (texture)
+          [texture drawInRect:NSMakeRect(x - 21, y - 21, 42, 42)
+                     fromRect:NSZeroRect
+                    operation:NSCompositingOperationSourceOver
+                     fraction:.22
+               respectFlipped:YES
+                        hints:nil];
+        double pulse = sin(i + q.time * 2 + j) * 2;
+        box(x - 8 + pulse, y - 3, 12, 2, 0xd85569);
+        box(x - 3 - pulse, y + 2, 10, 2, 0xa74862);
+      } else if (cell.kind == Field::Bridge) {
+        box(x - 21, y - 21, 42, 42, 0x124160);
+        box(x - 17, y - 16, 34, 32, 0x55c7a2, 15);
+        box(x - 11, y - 10, 22, 20, 0x287556, 10);
+      } else {
+        NSImage *img = tiles[@(cell.texture)];
+        box(x - 21, y - 21, 42, 42, 0x385161);
+        if (img)
+          sprite(img, x, y, 41, 41);
+        else
+          box(x - 20, y - 20, 40, 40, stages[current].color, 3);
+      }
+    }
+  int closest = -1;
+  for (int i = 0; i < 5; i++)
+    if (!(q.saved & (1 << i)) &&
+        (closest < 0 || routes[i][q.pos] < routes[closest][q.pos]))
+      closest = i;
+  if (hints && closest >= 0) {
+    auto &d = routes[closest];
+    for (int j = q.pos; d[j] > 0;) {
+      int next = j;
+      for (int k : f.neighbors(j))
+        if (f.safe(k) && d[k] < d[next])
+          next = k;
+      if (next == j)
+        break;
+      j = next;
+      box(sx(j % f.w) - 6, sy(j / f.w) - 6, 12, 12, 0x102638, 6);
+      box(sx(j % f.w) - 4, sy(j / f.w) - 4, 8, 8, 0xffe66d, 4);
+    }
+  }
+  for (auto &pat : f.patrols) {
+    auto [x, z] = pat.at(q.time);
+    double a = sx(x), b = sy(z);
+    box(a - 16, b - 16, 32, 32, 0x63182e, 15);
+    box(a - 14, b - 15, 28, 28, 0xf34446, 14);
+    label(@"×", a - 8, b - 19, 27, 0xffffff);
+  }
+  for (int j = 0; j < 5; j++)
+    if (!(q.saved & (1 << j))) {
+      double x = sx(f.goals[j] % f.w), y = sy(f.goals[j] / f.w);
+      box(x - 21, y - 21, 42, 42, 0xffdc68, 20);
+      box(x - 18, y - 18, 36, 36, 0x112037, 18);
+      sprite(goals[j], x, y, 34, 34, 2);
+    }
+  double h = sin(t * M_PI);
+  box(348, 440, 42, 42, 0x0b1423, 19);
+  sprite(player[int(h * 3)], 369, 460 - h * 10, 40 + 6 * h, 40 + 6 * h,
+         q.facing);
+  [NSGraphicsContext restoreGraphicsState];
+  box(718, 96, 152, 728, 0x142438, 10);
+  label(@"MAP", 733, 111, 16, 0xa6c8db);
+  double unit = std::min(130. / f.w, 265. / f.h);
+  auto mx = [&](int p) { return 794 + (p % f.w - f.w * .5) * unit; };
+  auto my = [&](int p) { return 280 - (p / f.w - f.h * .5 + 1) * unit; };
+  sprite(minimap, 794, 280, f.w * unit, f.h * unit);
+  for (int i = 0; i < 5; i++)
+    if (!(q.saved & (1 << i)))
+      box(mx(f.goals[i]) - 3, my(f.goals[i]) - 3, 8, 8, 0xffdc68, 4);
+  box(mx(q.pos) - 4, my(q.pos) - 4, 10, 10, 0xbaff61, 5);
+  label(@"● You", 732, 437, 15, 0xbaff61);
+  label(@"● Rescue", 732, 468, 15, 0xffdc68);
+  label(@"● Safe pad", 732, 499, 15, 0x55c7a2);
+  label(@"× Avoid red", 732, 530, 15, 0xff7675);
+  label(hints ? @"H  Hide path" : @"H  Show path", 731, 614, 15, 0xf5f9ff);
+  label(@"L  Levels", 731, 650, 15, 0xf5f9ff);
+  label(@"R  Restart", 731, 686, 15, 0xf5f9ff);
+  label(@"SPACE", 731, 738, 14, 0x9fb8cb);
+  label(@"Pause", 731, 759, 15, 0xf5f9ff);
 }
 - (void)drawRect:(NSRect)dirty {
   const auto &g = *game;
@@ -233,76 +532,97 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
               yBy:(self.bounds.size.height - 856 * scale) / 2];
   [t scaleBy:scale];
   [t concat];
+  if (picker) {
+    [self drawPicker];
+    return;
+  }
+  auto spec = stages[current];
+  int saved = quest ? quest->saved : g.saved,
+      lives = quest ? quest->lives : g.lives;
+  bool paused = quest ? quest->paused : g.paused, over = !lives || saved == 31;
+  double seconds = quest ? quest->seconds : g.seconds;
   label(@"FROGGER", 30, 14, 34, 0xacf564);
-  label(@"RETRO  /  01", 32, 56, 14, 0x86b4bf);
+  label([NSString stringWithFormat:@"%s  /  %02d", spec.world, spec.number], 32,
+        56, 16, spec.color);
   label(@"RESCUED", 278, 22, 12, 0x86b4bf);
-  label([NSString stringWithFormat:@"%d / 5", __builtin_popcount(g.saved)], 278,
+  label([NSString stringWithFormat:@"%d / 5", __builtin_popcount(saved)], 278,
         39, 22, 0xffffff);
   label(@"LIVES", 427, 22, 12, 0x86b4bf);
-  for (int i = 0; i < g.lives; i++)
+  for (int i = 0; i < lives; i++)
     sprite(player[0], 438 + 25 * i, 55, 22, 22);
-  label([NSString stringWithFormat:@"TIME   %02d", (int)ceil(g.seconds)], 640,
-        27, 15, 0xffffff);
+  label([NSString stringWithFormat:@"TIME   %02d", (int)ceil(seconds)], 640, 27,
+        15, 0xffffff);
   box(640, 54, 230, 8, 0x243548, 4);
-  box(640, 54, 230 * g.seconds / level->limit, 8,
-      g.seconds < 6 ? 0xff745f : 0xffcf64, 4);
-  [NSGraphicsContext saveGraphicsState];
-  NSRectClip(NSMakeRect(30, 96, 840, 728));
-  for (int z = 0; z <= 13; z++)
-    for (int x = 3; x <= 17; x++) {
-      NSImage *img = z >= 8 && z <= 12  ? water
-                     : z >= 2 && z <= 6 ? road
-                                        : grass;
-      [img drawInRect:NSMakeRect(X(x) - 28, Y(z) - 26, 56, 52)
-                fromRect:NSZeroRect
-               operation:NSCompositingOperationCopy
-                fraction:1
-          respectFlipped:YES
-                   hints:nil];
+  box(640, 54, 230 * seconds / (quest ? field->limit : level->limit), 8,
+      seconds < 6 ? 0xff745f : 0xffcf64, 4);
+  if (quest)
+    [self drawField];
+  else {
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(NSMakeRect(30, 96, 840, 728));
+    for (int z = 0; z <= 13; z++)
+      for (int x = 3; x <= 17; x++) {
+        NSImage *img = z >= 8 && z <= 12  ? water
+                       : z >= 2 && z <= 6 ? road
+                                          : grass;
+        [img drawInRect:NSMakeRect(X(x) - 28, Y(z) - 26, 56, 52)
+                  fromRect:NSZeroRect
+                 operation:NSCompositingOperationCopy
+                  fraction:1
+            respectFlipped:YES
+                     hints:nil];
+      }
+    for (int j = 0; j < 90; j++) {
+      double x = 30 + fmod(j * 133.71 + g.time * (j % 3 + 6), 840);
+      double y = Y(12) - 23 + fmod(j * 71.2, 250);
+      box(x, y, 7 + 4 * sin(g.time * 3 + j), 2, 0x327bde, 1);
     }
-  for (int j = 0; j < 90; j++) {
-    double x = 30 + fmod(j * 133.71 + g.time * (j % 3 + 6), 840);
-    double y = Y(12) - 23 + fmod(j * 71.2, 250);
-    box(x, y, 7 + 4 * sin(g.time * 3 + j), 2, 0x327bde, 1);
+    for (int z = 2; z <= 5; z++)
+      for (int i = 32; i < 870; i += 56)
+        box(i, Y(z) - 27, 24, 3, 0xc4bfa5);
+    for (int i = 0; i < 5; i++) {
+      double x = X(level->homes[i]);
+      box(x - 27, 97, 54, 51, 0x122f38, 13);
+      if (g.saved & (1 << i))
+        label(@"✓", x - 12, 103, 28, 0xb9ff52);
+      else
+        sprite(goals[i], x, 122, 44, 42, 2);
+    }
+    for (auto &m : level->traffic) {
+      NSImage *image = lanes[m.row];
+      if (m.row == 8 || m.row == 11)
+        image = turtle[m.row == 11][int(g.time * 7) % 4];
+      double x = X(m.x(g.time)), y = Y(m.row);
+      if (m.row <= 6)
+        box(x - m.width * 25, y + 10, m.width * 50, 12, 0x212021, 6);
+      sprite(image, x, y, m.width * 56, m.row == 6 ? 54 : 45);
+      if (m.type == 10)
+        box(x + std::copysign(m.width * 20, m.speed) - 9, y - 14, 18, 28,
+            0xf6404e, 8);
+    }
+    double f = g.hop / .14, h = sin(f * M_PI), x = X(g.x + (g.from - g.x) * f),
+           y = Y(g.row + (g.prev - g.row) * f);
+    box(x - 18, y + 10, 36, 13, 0x142031, 6);
+    sprite(player[int(h * 3)], x, y - h * 14, 48 + h * 7, 48 + h * 7, g.facing);
+    [NSGraphicsContext restoreGraphicsState];
   }
-  for (int z = 2; z <= 5; z++)
-    for (int i = 32; i < 870; i += 56)
-      box(i, Y(z) - 27, 24, 3, 0xc4bfa5);
-  for (int i = 0; i < 5; i++) {
-    double x = X(level->homes[i]);
-    box(x - 27, 97, 54, 51, 0x122f38, 13);
-    if (g.saved & (1 << i))
-      label(@"✓", x - 12, 103, 28, 0xb9ff52);
-    else
-      sprite(goals[i], x, 122, 44, 42, 2);
+  if (!started || paused || over) {
+    NSString *msg =
+        over ? (saved == 31
+                    ? (current == 32 ? @"ALL FIVE HOME  ·  RETURN FOR LEVELS"
+                                     : @"ALL FIVE HOME  ·  RETURN FOR NEXT")
+                    : @"GAME OVER  ·  RETURN TO RETRY")
+        : paused ? @"PAUSED  ·  SPACE TO RESUME"
+                 : @"RESCUE FIVE FROGS  ·  SPACE TO START";
+    double center = quest ? 369 : 450;
+    double top = quest && !started ? 113 : 382;
+    box(center - 232, top, 464, 58, 0x0b1423, 12);
+    label(msg, center - msg.length * 5.42, top + 17, 18, 0xffe285);
   }
-  for (auto &m : level->traffic) {
-    NSImage *image = lanes[m.row];
-    if (m.row == 8 || m.row == 11)
-      image = turtle[m.row == 11][int(g.time * 7) % 4];
-    double x = X(m.x(g.time)), y = Y(m.row);
-    if (m.row <= 6)
-      box(x - m.width * 25, y + 10, m.width * 50, 12, 0x212021, 6);
-    sprite(image, x, y, m.width * 56, m.row == 6 ? 54 : 45);
-  }
-  double f = g.hop / .14, h = sin(f * M_PI), x = X(g.x + (g.from - g.x) * f),
-         y = Y(g.row + (g.prev - g.row) * f);
-  box(x - 18, y + 10, 36, 13, 0x142031, 6);
-  sprite(player[int(h * 3)], x, y - h * 14, 48 + h * 7, 48 + h * 7, g.facing);
-  [NSGraphicsContext restoreGraphicsState];
-  if (!started || g.paused || g.over()) {
-    NSString *msg = g.over()
-                        ? (g.saved == 31 ? @"ALL FIVE HOME   ·   R TO REPLAY"
-                                         : @"GAME OVER   ·   R TO RETRY")
-                    : g.paused ? @"PAUSED   ·   SPACE TO RESUME"
-                               : @"RESCUE FIVE FROGS   ·   ↑ TO START";
-    box(218, 401, 464, 64, 0x0b1423, 12);
-    label(msg, 250, 421, 19, 0xffe285);
-  }
-  label(muted ? @"ARROWS / WASD   Hop       SPACE   Pause       R   Restart    "
-                @"   M   Unmute       ⌘Q   Quit"
-              : @"ARROWS / WASD   Hop       SPACE   Pause       R   Restart    "
-                @"   M   Mute         ⌘Q   Quit",
+  label(muted ? @"ARROWS / WASD   Hop      L   Levels      SPACE   Pause      "
+                @"R   Restart      M   Unmute"
+              : @"ARROWS / WASD   Hop      L   Levels      SPACE   Pause      "
+                @"R   Restart      M   Mute",
         32, 832, 14, 0xb9ccd6);
 }
 @end
@@ -355,6 +675,18 @@ int main(int argc, const char **argv) {
       }
     }
     if (test) {
+      int index = getenv("STAGE") ? atoi(getenv("STAGE")) : -1;
+      for (int i = 0; i < 33; i++) {
+        @autoreleasepool {
+          [view selectStage:i];
+          auto frame = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+          [view cacheDisplayInRect:view.bounds toBitmapImageRep:frame];
+        }
+      }
+      if (index >= 0 && index < int(stages.size()))
+        [view selectStage:index];
+      else
+        [view loadFolder:folder];
       auto rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
       [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
       return [[rep representationUsingType:NSBitmapImageFileTypePNG
@@ -377,7 +709,7 @@ int main(int argc, const char **argv) {
                                       backing:NSBackingStoreBuffered
                                         defer:NO];
     window.releasedWhenClosed = NO;
-    window.title = @"Frogger  •  Retro 01";
+    window.title = @"Frogger  •  Arcade";
     window.contentView = view;
     [window center];
     [window makeFirstResponder:view];

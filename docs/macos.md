@@ -1,18 +1,29 @@
 # macOS development
 
-The experimental Cocoa app plays Retro 01 using the original PC map and terrain
-textures. Choose the folder containing frogger.exe and frogpsx.mwd at first
+The experimental Cocoa app adapts 33 single-player maps from nine worlds for a top-down arcade campaign. Choose the folder containing frogger.exe and frogpsx.mwd at first
 launch. The app reads the files as data and remembers the directory. It expects
 the 746-entry PC resource index and does not need a disc image.
 
-Use arrows or WASD to hop, Space to pause, M to mute and R to restart.
-Reach each gold frog before the timer runs out. Logs and turtles carry you
-sideways. The app rasterizes the PC model meshes into sprites at startup. It reads
+Click a stage or select it with the arrow keys and Return. L opens the level
+picker and Esc toggles it. Use arrows or WASD to hop, Space to pause, M to
+mute and R to restart. Rescue five frogs and press Return to continue.
+The app remembers completed levels and the last selected stage in macOS
+preferences. All stages are available from the start.
+
+The five Retro stages use the map traffic, checkpoint positions and timers.
+The other 28 stages use a scrolling overhead view. H highlights a path
+to the nearest remaining goal. The route ignores moving hazards. Avoid
+red tiles and red patrols. Green pads cross gaps. These maps flatten
+multiple elevations into a grid, add pads where scripted traversal would
+be needed, and use simplified patrols along straight map segments.
+Original entity scripts and special movement mechanics are absent.
+
+The app rasterizes the PC model meshes into sprites at startup. It reads
 textures from VLO archives and plays the original hop, impact, drowning,
 rescue, timeout and level completion samples from the GENERIC bank.
 The player uses the multiplayer frog mesh. Camera, lighting, animation,
 terrain placement, collision widths and turtle routes are approximate.
-Continuous CD audio, RPL videos, other levels, diving and multiplayer are
+Continuous CD audio, RPL videos, diving and multiplayer are
 not implemented.
 
 The upstream game engine still requires Windows. The separate PsyCross target
@@ -31,8 +42,9 @@ ctest --test-dir build-arm64 --output-on-failure
 open build-arm64/Frogger.app
 ```
 
-The optional retro_playthrough test searches for a route to all five goals.
-Omit FROGGER_GAME_FILES to skip this test.
+The optional campaign_playthrough test searches for routes to all 165 goals.
+The campaign_render test loads and draws every stage. Omit FROGGER_GAME_FILES
+to skip these tests.
 
 The psycross_smoke test checks a GPU packet pointer round trip, the PsyCross timer, an SDL
 OpenGL 4.1 core context with pixel readback, and an OpenAL Soft context using

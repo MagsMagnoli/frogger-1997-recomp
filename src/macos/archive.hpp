@@ -84,6 +84,7 @@ inline Bytes unpack(const Bytes &b) {
 
 struct Archive {
   Bytes data;
+  std::map<std::string, std::vector<int>> remaps;
   std::map<std::string, std::pair<size_t, size_t>> entries;
   explicit Archive(const std::string &dir)
       : data(readFile(dir + "/frogpsx.mwd", 64 << 20)) {
@@ -103,7 +104,20 @@ struct Archive {
         continue; // WAD children have no independent sectors
       if (offset + length > data.size())
         throw std::runtime_error("Truncated MWD");
-      entries[exe.name(base + exe.num(i))] = {offset, length};
+      auto name = exe.name(base + exe.num(i));
+      entries[name] = {offset, length};
+      // November 1997 PC executable, Map_library entries are 36 bytes.
+      if (base == 0x86dc0 && name.size() == 8 && name.substr(4) == ".MAP") {
+        for (size_t j = 0x7c478 - 24 * 36; j <= 0x7c478 + 35 * 36; j += 36) {
+          if (exe.num(j) != (i - base) / 32)
+            continue;
+          size_t raw = exe.num(j + 8) - 0x401a00u;
+          if (raw + 512 <= exe.size())
+            for (int t = 0; t < 256; t++)
+              remaps[name].push_back(exe.word(raw + 2 * t));
+          break;
+        }
+      }
     }
   }
   Bytes load(const std::string &key) const {

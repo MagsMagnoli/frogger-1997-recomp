@@ -21,8 +21,8 @@ struct Retro {
     auto gen = m.num(76), paths = m.num(96), entities = m.num(88);
     auto g = m.num(m.num(80) + 20);
     if (m.num(0) != 0x474f5246 || m.word(g + 4) != 20 || m.word(g + 6) != 16 ||
-        m.word(paths + 4) != 10 || m.word(entities + 8) != 64)
-      throw std::runtime_error("Expected Retro level 1");
+        m.word(paths + 4) > 11 || m.word(entities + 8) > 256)
+      throw std::runtime_error("Expected Retro level");
     spawn = m.word(gen + 4);
     base = m.word(gen + 6);
     limit = m.word(gen + 12);
@@ -34,7 +34,7 @@ struct Retro {
         if (m.at(stack))
           grid[z][x] = m.word(g + 12 + 320 * 4 + 8 * m.word(stack + 2));
       }
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < m.word(entities + 8); i++) {
       size_t e = m.num(entities + 12 + 4 * i);
       auto type = m.word(e + 4);
       if (type >= 0x8000 && type < 0x8005) {
@@ -42,10 +42,10 @@ struct Retro {
         if (col >= 3 && col <= 17)
           homes.push_back(col);
       }
-      if (i >= 49)
+      if (type > 10 && type != 20 && type != 21)
         continue;
       int lane = m.word(e + 24);
-      if (lane >= 10)
+      if (lane >= m.word(paths + 4))
         throw std::runtime_error("Invalid path");
       size_t s = m.num(m.num(paths + 8 + 4 * lane) + 8);
       double start = int16_t(m.word(s + 8)) / 256.0 + 9.5;
@@ -53,20 +53,26 @@ struct Retro {
       double span = m.num(s + 4) / 256.0;
       int row;
       if (m.num(s) == 2) {
-        row = int16_t(m.word(s + 12)) / 256.0 + 7.5;
+        row = std::lround(int16_t(m.word(s + 12)) / 256.0 + 7.5);
         if (int16_t(m.word(s + 16)) < int16_t(m.word(s + 8)))
           speed = -speed;
       } else {
-        // Approximate the two curved turtle paths with straight lanes.
-        row = lane == 6 ? 8 : 11;
-        start = 9.5 + span / 2;
-        speed = -speed;
+        // Approximate spline motion by its lane and arc length.
+        row = type == 21   ? 8
+              : type == 20 ? 11
+              : type == 5  ? 10
+              : type == 7  ? 6
+                           : 7;
+        if (row != 10)
+          speed = -speed;
+        start = 9.5 - std::copysign(span / 2, speed);
       }
-      double width = row <= 6 ? (type == 7 ? 2.1 : 1.35)
-                              : (row == 10   ? 4.7
-                                 : row == 11 ? 1.9
-                                 : row == 12 ? 3.35
-                                             : 2.8);
+      double width = row == 7   ? 1.6
+                     : row <= 6 ? (type == 7 ? 2.1 : 1.35)
+                                : (row == 10   ? 4.7
+                                   : row == 11 ? 1.9
+                                   : row == 12 ? 3.35
+                                               : 2.8);
       if (row < 2 || row > 12 || span <= 0)
         throw std::runtime_error("Bad path dimensions");
       traffic.push_back(
@@ -157,7 +163,7 @@ struct Play {
       if (m.row != row)
         continue;
       if (std::abs(x - m.x(time)) < m.width * .5 + (water ? .05 : .1)) {
-        if (!water) {
+        if (!water || (m.type == 10 && (x - m.x(time)) * m.speed > 0.8)) {
           die();
           return;
         }
