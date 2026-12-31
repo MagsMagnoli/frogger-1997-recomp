@@ -69,7 +69,7 @@ MR_LONG			Sel_camera_y_offset;							// Where camera is in 'Y' when looking at s
 MR_LONG			Sel_target_y;									// Where the camera is looking at..
 
 SEL_LEVEL_MOF*	Sel_mof_bank;									// Pointer to allocated block of MOFs for levels
-MR_VIEWPORT*	Option_viewport_ptr;							// Local pointer to the viewport (for speed)
+extern MR_VIEWPORT*	Option_viewport_ptr;							// Local pointer to the viewport (for speed)
 
 MR_FRAME*		Sel_spin_frame;									// Frame for spinning MOF
 MR_FRAME*		Sel_stack_frame;								// Frame for level stack

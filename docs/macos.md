@@ -1,29 +1,37 @@
-# macOS development
+# Frogger 3D on Apple silicon
 
-The experimental Cocoa app adapts 33 single-player maps from nine worlds for a top-down arcade campaign. Choose the folder containing frogger.exe and frogpsx.mwd at first
-launch. The app reads the files as data and remembers the directory. It expects
-the 746-entry PC resource index and does not need a disc image.
+The Cocoa launcher offers all 33 retail single-player stages. Choose the PC
+Game Files directory containing frogger.exe and frogpsx.mwd on first launch.
+Select a stage with the arrows and Return or click its number. For the 3D
+engine, choose your original raw PC disc image (tested with a 2352-byte
+sector FROGGER.mdf). Keep both source locations available. No game data
+is distributed with the port.
 
-Click a stage or select it with the arrow keys and Return. L opens the level
-picker and Esc toggles it. Use arrows or WASD to hop, Space to pause, M to
-mute and R to restart. Rescue five frogs and press Return to continue.
-The app remembers completed levels and the last selected stage in macOS
-preferences. All stages are available from the start.
+| Key | During a stage |
+| --- | --- |
+| Arrows | Hop |
+| Space | Superjump |
+| Z / X | Tongue / croak |
+| Q / E | Rotate camera where allowed |
+| Return | Pause |
+| L or F10 | Leave the current run and return to the picker |
 
-The five Retro stages use the map traffic, checkpoint positions and timers.
-The other 28 stages use a scrolling overhead view. H highlights a path
-to the nearest remaining goal. The route ignores moving hazards. Avoid
-red tiles and red patrols. Green pads cross gaps. These maps flatten
-multiple elevations into a grid, add pads where scripted traversal would
-be needed, and use simplified patrols along straight map segments.
-Original entity scripts and special movement mechanics are absent.
+The engine runs the upstream game code, including its camera, collision,
+entity scripts and platform movement. The default is 30 Hz with seven
+lives. The launcher stores a link to the image, local.ini, completed.txt
+and engine saves under
+`~/Library/Application Support/com.magsmagnoli.frogger.retro/Engine`.
+It imports completions when you return, preserving existing picker checkmarks.
+For a direct launch, use `open -n Frogger.app --args --stage 2` with a
+one-based stage number in picker order.
 
-The app rasterizes the PC model meshes into sprites at startup. It reads
-textures from VLO archives and plays the original hop, impact, drowning,
-rescue, timeout and level completion samples from the GENERIC bank.
-The player uses the multiplayer frog mesh. Camera, lighting, animation,
-terrain placement, collision widths and turtle routes are approximate.
-Diving and multiplayer are not implemented.
+The original code relies on 32-bit pointers. WASI Clang emits an intermediate
+32-bit module. WABT converts it to C, then Apple Clang compiles it ahead
+of time for arm64. The helper uses native SDL, OpenGL 4.1, OpenAL Soft and
+AVFoundation. No Wine or browser is required. Keep Homebrew SDL and OpenAL
+installed. The target is offline single-player. Network play, mod overlays,
+HD texture replacement, SPU effects and in-engine movie decoding are unavailable.
+The launcher handles videos separately.
 
 ## Optional PC disc music and videos
 
@@ -38,41 +46,61 @@ python3 tools/import_mac_media.py "/path/to/FROGGER.mds"
 The importer converts four Escape 130 movies to H.264/AAC and writes 31
 stereo PCM tracks into ~/Library/Application Support/com.magsmagnoli.frogger.retro/Media.
 Allow about 500 MiB of free space. Reimporting replaces these generated files.
-The app still reads level data from the Game Files directory. Media playback
+The engine streams levels from the raw disc image. Media playback
 uses AVFoundation and AVKit and needs no external player.
 
 Space, Return or Esc skips the current movie. In the picker, V plays the
 intro, B plays the logos, O plays the ending followed by credits, and C
 plays credits. T toggles music separately from the M master mute.
-The ending also plays when advancing from the final stage.
+The ending also plays when returning after the first recorded Jungle completion.
 To include the native media test after importing, configure CMake with
 -DFROGGER_TEST_MEDIA=ON.
 
-## Building
+## Build the 3D app
 
-The upstream game engine still requires Windows. The separate PsyCross target
-is for ongoing engine portability work. The Cocoa app uses only system
-frameworks at runtime.
-
-From a logged-in macOS desktop with Xcode Command Line Tools and Homebrew, run
+Use a logged-in Apple silicon desktop with Xcode Command Line Tools,
+Python 3.10+ and Homebrew under /opt/homebrew. Extract the arm64 macOS
+WASI SDK 35.0 archive under build-native so that
+`build-native/wasi-sdk-35.0-arm64-macos/bin/clang` exists.
+Run from the repository root.
 
 ```sh
-brew install cmake sdl2 openal-soft
+brew install cmake sdl2 openal-soft wabt
 cmake -S . -B build-arm64 -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_BUILD_TYPE=Release -DFROGGER_GAME_FILES="/path/to/Game Files" \
   -DCMAKE_PREFIX_PATH="$(brew --prefix openal-soft)"
 cmake --build build-arm64 --parallel
-ctest --test-dir build-arm64 --output-on-failure
+bash src/mac_engine/aot.sh
+bash src/mac_engine/link.sh
+bash src/mac_engine/package.sh build-arm64/Frogger.app
 open build-arm64/Frogger.app
 ```
 
-The optional campaign_playthrough test searches for routes to all 165 goals.
-The campaign_render test loads and draws every stage. Omit FROGGER_GAME_FILES
-to skip these tests.
+CMake alone builds the older overhead prototype. The package step embeds
+the native engine and signs the complete local app. Repeat it after rebuilding.
+Remove build-native/obj and build-native/inc for a fresh header rebuild.
 
-The psycross_smoke test checks a GPU packet pointer round trip, the PsyCross timer, an SDL
-OpenGL 4.1 core context with pixel readback, and an OpenAL Soft context using
-the null driver. It does not run the full renderer, play sound, or load a level.
-Some library functions still emit pointer conversion warnings on 64-bit hosts.
-The static archive also references Windows host callbacks that a future
-application target must provide.
+## Verification
+
+After setting up both paths in the launcher, run the following from the root.
+
+```sh
+ctest --test-dir build-arm64 --output-on-failure
+build-arm64/Frogger.app/Contents/MacOS/Frogger --test3d
+cp src/mac_engine/engine.ini build-native/local.ini
+ln -s "/path/to/FROGGER.mdf" build-native/disc.bin
+python3 src/mac_engine/check.py
+python3 src/mac_engine/check.py --checkpoints
+```
+
+Skip the link command if the image is already linked. CTest covers the
+prototype, PsyCross smoke test and optional imported media. The packaged
+test checks launcher handoff, 180 rendered frames and return to the picker.
+The Python tests use hidden windows and isolated saves. The first sends
+Up through the keyboard mapper, checks movement and heap health, then
+tests a turtle ride and traffic death with respawn in Retro 1.
+The second uses the upstream five_frog_complete script. It moves directly
+to checkpoint coordinates, forces a death after the second rescue and
+checks all five bits and the results page or Jungle endgame mode. This cannot verify route
+difficulty, timing or end-to-end playability. Append map codes such as
+ORG1 or CAV1 to restrict either run.

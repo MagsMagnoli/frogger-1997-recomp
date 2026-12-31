@@ -112,8 +112,9 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
   std::vector<int> routes[5];
   int current, cursor;
   unsigned long long cleared;
-  BOOL picker, hints, testing;
+  BOOL picker, hints, testing, checkEngine;
   DiscPlayer *disc;
+  NSTask *engine;
   std::unique_ptr<Retro> level;
   std::unique_ptr<Play> game;
   NSImage *road, *grass, *water;
@@ -124,6 +125,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
 }
 - (void)loadFolder:(NSString *)path;
 - (void)startIntro;
+- (void)testEngine;
 - (void)tick:(NSTimer *)timer;
 @end
 @implementation Board
@@ -234,7 +236,139 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
     [NSUserDefaults.standardUserDefaults setInteger:index
                                              forKey:@"CurrentStage"];
 }
+static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
+                                   13, 54, 56, 55, 0,  2,  3,  42, 44, 45, 43,
+                                   36, 39, 38, 37, 40, 6,  7,  8,  9,  10, 18};
+- (NSURL *)engineURL {
+  return [NSBundle.mainBundle URLForAuxiliaryExecutable:@"Frogger3D"];
+}
+- (void)testEngine {
+  checkEngine = YES;
+  if (!self.engineURL)
+    exit(2);
+  [self playStage:1];
+  if (!engine)
+    exit(3);
+}
+- (void)playStage:(int)index {
+  if (engine)
+    return;
+  if (!self.engineURL) {
+    [self selectStage:index];
+    return;
+  }
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSURL *dir = [[fm URLsForDirectory:NSApplicationSupportDirectory
+                           inDomains:NSUserDomainMask]
+                    .firstObject
+      URLByAppendingPathComponent:@"com.magsmagnoli.frogger.retro/Engine"
+                      isDirectory:YES];
+  NSError *error = nil;
+  if (![fm createDirectoryAtURL:dir
+          withIntermediateDirectories:YES
+                           attributes:nil
+                                error:&error]) {
+    [NSApp presentError:error];
+    return;
+  }
+  NSURL *image = [dir URLByAppendingPathComponent:@"disc.bin"];
+  if (![fm fileExistsAtPath:image.path]) {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.message =
+        @"Choose your Frogger raw disc image (FROGGER.mdf or .bin).";
+    if ([panel runModal] != NSModalResponseOK)
+      return;
+    if ([fm destinationOfSymbolicLinkAtPath:image.path error:nil])
+      [fm removeItemAtURL:image error:nil];
+    if (![fm createSymbolicLinkAtURL:image
+                  withDestinationURL:panel.URL
+                               error:&error]) {
+      [NSApp presentError:error];
+      return;
+    }
+  }
+  NSURL *ini = [dir URLByAppendingPathComponent:@"local.ini"];
+  if (![fm fileExistsAtPath:ini.path] &&
+      ![fm copyItemAtURL:[NSBundle.mainBundle URLForResource:@"engine"
+                                               withExtension:@"ini"]
+                   toURL:ini
+                   error:&error]) {
+    [NSApp presentError:error];
+    return;
+  }
+  NSTask *task = [NSTask new];
+  task.executableURL = self.engineURL;
+  task.currentDirectoryURL = dir;
+  task.arguments = @[
+    @"--ini", @"local.ini", @"--disc", @"disc.bin", @"--windowed", @"--map",
+    @(discMaps[index]).stringValue
+  ];
+  NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
+  if (checkEngine) {
+    task.arguments = [task.arguments
+        arrayByAddingObjectsFromArray:@[ @"--smoke-test", @"180" ]];
+    env[@"FROGGER_TEST_HIDDEN"] = @"1";
+    env[@"ALSOFT_DRIVERS"] = @"null";
+  }
+  if (muted || disc.musicOff)
+    env[@"FROGGER_MUSIC_OFF"] = @"1";
+  if (muted)
+    env[@"ALSOFT_DRIVERS"] = @"null";
+  task.environment = env;
+  if (![task launchAndReturnError:&error]) {
+    [NSApp presentError:error];
+    return;
+  }
+  engine = task;
+  current = cursor = index;
+  if (!checkEngine)
+    [NSUserDefaults.standardUserDefaults setInteger:index
+                                             forKey:@"CurrentStage"];
+  [disc update:0 active:NO];
+  [self.window orderOut:nil];
+}
+- (void)resumePicker {
+  NSURL *wins =
+      [engine.currentDirectoryURL URLByAppendingPathComponent:@"completed.txt"];
+  NSString *list = [NSString stringWithContentsOfURL:wins
+                                            encoding:NSUTF8StringEncoding
+                                               error:nil];
+  unsigned long long previous = cleared;
+  for (NSString *line in [list componentsSeparatedByString:@"\n"]) {
+    if (!line.length)
+      continue;
+    for (int i = 0; i < 33; i++)
+      if ([line isEqualToString:@(discMaps[i]).stringValue])
+        cleared |= 1ULL << i;
+  }
+  if (!checkEngine)
+    [NSUserDefaults.standardUserDefaults setInteger:cleared
+                                             forKey:@"RescuedStages"];
+  if ((cleared & ~previous) & (1ULL << current))
+    cursor = (current + 1) % 33;
+  int status = engine.terminationStatus;
+  engine = nil;
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.window makeKeyAndOrderFront:nil];
+  [self.window makeFirstResponder:self];
+  self.needsDisplay = YES;
+  if (checkEngine)
+    exit(status || !self.window.visible || !picker);
+  if (status) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Frogger 3D stopped unexpectedly";
+    alert.informativeText = @"Check that the original disc image is available "
+                            @"and the engine dependencies are installed.";
+    [alert runModal];
+  } else if ((cleared & ~previous) & (1ULL << 32))
+    [disc show:@"OUTRO" on:self];
+}
 - (void)tick:(NSTimer *)timer {
+  if (engine) {
+    if (!engine.running)
+      [self resumePicker];
+    return;
+  }
   double now = NSProcessInfo.processInfo.systemUptime;
   double dt = std::min(.05, now - last);
   last = now;
@@ -298,7 +432,7 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
       row++;
     if (NSPointInRect(NSMakePoint(x, y), NSMakeRect(294 + 111 * (n - 1),
                                                     136 + 73 * row, 98, 54))) {
-      [self selectStage:i];
+      [self playStage:i];
       return;
     }
   }
@@ -339,13 +473,14 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
     }
   }
   if (key == 37 || key == 53) {
+    if(picker && self.engineURL)return;
     picker = !picker;
     cursor = current;
     return;
   }
   if (picker) {
     if (key == 36 || key == 49) {
-      [self selectStage:cursor];
+      [self playStage:cursor];
       return;
     }
     int count = int(stages.size());
@@ -454,8 +589,11 @@ static NSSound *sample(const Bytes &vh, const Bytes &vb, int id) {
     if (done)
       label(@"✓", x + 62, y + 11, 22, i == cursor ? 0x0b1423 : 0xaff674);
   }
-  label(@"Click or press Return to play    ·    Esc to resume    ·    Space to "
-        @"skip movies",
+  label(self.engineURL ? @"Return  Play 3D    ·    Arrows  Hop    Space  "
+                         @"Superjump    L  Levels"
+                       : @"Click or press Return to play    ·    Esc to resume "
+                         @"   ·    Space to "
+                         @"skip movies",
         50, 793, 15, 0xa4bed4);
   label([NSString stringWithFormat:@"V  Intro     O  Ending     C  Credits     "
                                    @"B  Logos     T  Music %@     M  %@",
@@ -766,7 +904,13 @@ int main(int argc, const char **argv) {
     [window makeFirstResponder:view];
     [window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
-    [view startIntro];
+    if (argc == 2 && !strcmp(argv[1], "--test3d"))
+      [view testEngine];
+    else if (argc == 3 && !strcmp(argv[1], "--stage") && atoi(argv[2]) >= 1 &&
+             atoi(argv[2]) <= 33)
+      [view playStage:atoi(argv[2]) - 1];
+    else
+      [view startIntro];
     [NSTimer scheduledTimerWithTimeInterval:1. / 60
                                      target:view
                                    selector:@selector(tick:)

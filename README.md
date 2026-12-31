@@ -1,5 +1,7 @@
 # Frogger (1997) Native Recomp
 
+**Apple silicon** — See the [native macOS 3D build and controls](docs/macos.md) for the offline single-player port in this fork. The Windows features below describe upstream.
+
 A native Windows 10 and 11 PC port of Millennium Interactive's 1997 *Frogger*. It adds true 16:9 widescreen, high-FPS interpolation, online multiplayer, a 3D Frog Customizer, and a 3D remake of the 1981 arcade game.
 
 *AI Disclosure: Developed with AI assistance from Gemini 4 (Gemini 4 Neon) in Google Antigravity.*

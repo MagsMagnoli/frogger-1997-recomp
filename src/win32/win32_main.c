@@ -1539,6 +1539,10 @@ void FroggerWin32_EndFrame(void) {
     s_interp_active = 0;
 
     int fast_qa_script = (strcmp(s_qa_script, "playable_hop") == 0);
+#ifdef __wasi__
+    if (!g_frogger_cfg.interpolate_frames && !strcmp(s_qa_script, "five_frog_complete"))
+        fast_qa_script = 1;
+#endif
     int should_pace = (g_frogger_cfg.smoke_test_frames == 0 ||
                        (s_qa_script[0] != '\0' && !fast_qa_script) ||
                        s_qa_duration_ms > 0);
@@ -2378,7 +2382,11 @@ int main(int argc, char** argv) {
     FroggerConfig_ApplyRuntime();
     setup_default_controls();
 
+#ifdef __wasi__
+    printf("=== Frogger (1997) macOS ===\n");
+#else
     printf("=== Frogger (1997) Windows 11 Native Port ===\n");
+#endif
     printf("Resolution: %dx%d | Mode: %s | Logic: %d Hz (Render: %d FPS) | Content: %s\n",
            g_frogger_cfg.window_width, g_frogger_cfg.window_height,
            g_frogger_cfg.widescreen ? "Widescreen Hor+" : "Classic 4:3",
@@ -2395,7 +2403,11 @@ int main(int argc, char** argv) {
         PsyX_CDFS_Init(active_disc_path, 1, s_disc_sec_sz);
         PsyX_CDFS_SetSectorDataOffset(s_disc_data_off);
     }
+#ifdef __wasi__
+    PsyX_Initialise("Frogger 3D - macOS",
+#else
     PsyX_Initialise("Frogger (1997) - Windows 11 Native",
+#endif
                     g_frogger_cfg.window_width,
                     g_frogger_cfg.window_height,
                     0);

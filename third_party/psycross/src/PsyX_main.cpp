@@ -149,6 +149,16 @@ int PsyX_Sys_SetVMode(int mode)
 
 int PsyX_Sys_GetVBlankCount()
 {
+#ifdef __wasi__
+    static Uint64 deadline;
+    const Uint64 now = SDL_GetPerformanceCounter();
+    const Uint64 period = SDL_GetPerformanceFrequency() / (g_vmode == MODE_NTSC ? 60 : 50);
+    if (now >= deadline) {
+        deadline = now + period;
+        ++g_psxSysCounters[PsxCounter_VBLANK];
+        if (vsync_callback) vsync_callback();
+    }
+#endif
 	if (g_skipSwapInterval)
 	{
 		// extra speedup.
@@ -194,7 +204,7 @@ int intrThreadMain(void* data)
 
 static int PsyX_Sys_InitialiseCore()
 {
-#ifdef __EMSCRIPTEN__
+#if defined(__EMSCRIPTEN__) || defined(__wasi__)
 	Util_InitHPCTimer(&g_vblTimer);
 #else
 

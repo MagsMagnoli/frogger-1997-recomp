@@ -1080,7 +1080,7 @@ MR_VOID JumpFrog(FROG* frog, MR_LONG jump_direction, MR_ULONG jump_type, MR_LONG
     MR_LONG i;
     MR_LONG allowed_jump_height;
     MR_LONG squares;
-    MR_LONG x, z;
+    MR_LONG x = 0, z;
     MR_LONG x_dir, z_dir;
     MR_USHORT gs_flags;
     FORM_DATA* form_data;
