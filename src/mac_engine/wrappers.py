@@ -12,6 +12,8 @@ for result, name, args in re.findall(
     types = args.split(", ")[1:]
     params = "".join(", " + t + " a" + str(i) for i, t in enumerate(types))
     a = ["a" + str(i) for i in range(len(types))]
+    if name == "MacUploadPcTexture":
+        continue
     if name.startswith(("FroggerSave_", "FroggerXA_")) and name not in (
         "FroggerXA_Init",
         "FroggerXA_SetDiscImage",

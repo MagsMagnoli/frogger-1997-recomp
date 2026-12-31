@@ -403,7 +403,13 @@ void GfxFX_UploadPcTrueColor(int ts_id, uint16_t tpage_id, int w, int h, const u
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#ifdef __wasi__
+    /* Keep original UVs, VRAM allocation and collision data for both Mac profiles. */
+    extern void MacUploadPcTexture(int width, int height, const uint8_t *pixels);
+    MacUploadPcTexture(w, h, rgba);
+#else
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+#endif
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, prev_unpack);
     glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);

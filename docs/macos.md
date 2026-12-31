@@ -1,5 +1,27 @@
 # Frogger 3D on Apple silicon
 
+## Editions
+
+| Application | Gameplay | Graphics |
+| --- | --- | --- |
+| Frogger Simple.app | Standalone overhead adaptation with simplified patrols and platforms | Sprites and overhead maps |
+| Frogger.app (Classic 3D) | Original single-player engine | Source PC textures, 1152 × 720 default |
+| Frogger Enhanced.app | Same engine binary and timing | 2× texture dimensions, 1440 × 900 default, 4× MSAA and perspective correction |
+
+Simple uses the Game Files folder only, plus optional imported music and
+movies. Use arrows or WASD to hop, Space to start or pause and L for levels.
+It has its own progress. Classic keeps the previous bundle ID and preferences.
+
+The 3D editions use the same disc link, engine save and completion log.
+The picker imports the log on return from gameplay. Settings are separate
+(local.ini for Classic and enhanced.ini for Enhanced) and seeded only once.
+Both run at 30 Hz. Enhanced resamples decoded PC RGBA textures at upload
+using alpha-aware Catmull-Rom interpolation with local bounds to limit halos.
+It does not change on-disc data, geometry or create new source artwork.
+If the upscaler cannot allocate a buffer it uses the original texture.
+
+## 3D controls
+
 The Cocoa launcher offers all 33 retail single-player stages. Choose the PC
 Game Files directory containing frogger.exe and frogpsx.mwd on first launch.
 Select a stage with the arrows and Return or click its number. For the 3D
@@ -72,12 +94,13 @@ cmake -S . -B build-arm64 -DCMAKE_OSX_ARCHITECTURES=arm64 \
 cmake --build build-arm64 --parallel
 bash src/mac_engine/aot.sh
 bash src/mac_engine/link.sh
-bash src/mac_engine/package.sh build-arm64/Frogger.app
-open build-arm64/Frogger.app
+bash src/mac_engine/editions.sh build-arm64
+open "build-arm64/editions/Frogger Enhanced.app"
 ```
 
-CMake alone builds the older overhead prototype. The package step embeds
-the native engine and signs the complete local app. Repeat it after rebuilding.
+CMake alone builds the older overhead prototype. The editions script builds
+three signed bundles in the editions subdirectory and compares the two
+3D binaries byte for byte. Repeat it after rebuilding.
 Remove build-native/obj and build-native/inc for a fresh header rebuild.
 
 ## Verification
@@ -86,10 +109,12 @@ After setting up both paths in the launcher, run the following from the root.
 
 ```sh
 ctest --test-dir build-arm64 --output-on-failure
-build-arm64/Frogger.app/Contents/MacOS/Frogger --test3d
+build-arm64/editions/Frogger.app/Contents/MacOS/Frogger --test3d
+"build-arm64/editions/Frogger Enhanced.app/Contents/MacOS/Frogger" --test3d
 cp src/mac_engine/engine.ini build-native/local.ini
 ln -s "/path/to/FROGGER.mdf" build-native/disc.bin
 python3 src/mac_engine/check.py
+python3 src/mac_engine/check.py --enhanced
 python3 src/mac_engine/check.py --checkpoints
 ```
 
@@ -99,7 +124,8 @@ test checks launcher handoff, 180 rendered frames and return to the picker.
 The Python tests use hidden windows and isolated saves. The first sends
 Up through the keyboard mapper, checks movement and heap health, then
 tests a turtle ride and traffic death with respawn in Retro 1.
-The second uses the upstream five_frog_complete script. It moves directly
+The enhanced run checks that the same tests pass with texture upscaling enabled.
+The checkpoint run uses the upstream five_frog_complete script. It moves directly
 to checkpoint coordinates, forces a death after the second rescue and
 checks all five bits and the results page or Jungle endgame mode. This cannot verify route
 difficulty, timing or end-to-end playability. Append map codes such as

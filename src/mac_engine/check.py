@@ -8,18 +8,32 @@ from maps_retail import RETAIL_SP_MAPS
 os.chdir(root / "build-native")
 
 
+enhanced = "--enhanced" in sys.argv
+ini = "enhanced.ini" if enhanced else "local.ini"
+if enhanced:
+    sys.argv.remove("--enhanced")
+    os.environ["FROGGER_ENHANCED"] = "1"
+    Path(ini).write_bytes(
+        subprocess.check_output(["bash", "src/mac_engine/enhanced.sh"], cwd=root)
+    )
+else:
+    os.environ.pop("FROGGER_ENHANCED", None)
 completion = "--checkpoints" in sys.argv
 if completion:
     sys.argv.remove("--checkpoints")
 
 
 def run(entry):
-    name = entry.code + ("-finish" if completion else "")
+    name = (
+        entry.code
+        + ("-enhanced" if enhanced else "")
+        + ("-finish" if completion else "")
+    )
     report = Path(name + ".json")
     report.unlink(missing_ok=True)
-    args = f"./engine --ini local.ini --disc disc.bin --windowed --size 640 480 --map {entry.map_id} --smoke-test 190 --qa-report {name}.json --screenshot {name}.bmp".split()
+    args = f"./engine --ini {ini} --disc disc.bin --windowed --size 640 480 --map {entry.map_id} --smoke-test 190 --qa-report {name}.json --screenshot {name}.bmp".split()
     if completion:
-        args = f"./engine --ini local.ini --disc disc.bin --windowed --size 320 240 --map {entry.map_id} --qa-script five_frog_complete --smoke-test 1050 --qa-report {name}.json".split()
+        args = f"./engine --ini {ini} --disc disc.bin --windowed --size 320 240 --map {entry.map_id} --qa-script five_frog_complete --smoke-test 1050 --qa-report {name}.json".split()
     with open(name + ".log", "w") as out:
         try:
             r = subprocess.run(
@@ -45,7 +59,15 @@ def run(entry):
     reached_end = (
         d.get("game_mode") == 12 if entry.code == "JUN1" else d.get("option_page") == 22
     )
-    ok = (
+    stats = re.search(
+        r"PC texture uploads (\d+), upscaled (\d+)", Path(name + ".log").read_text()
+    )
+    textures_ok = bool(
+        stats
+        and int(stats[1])
+        and (stats[2] == stats[1] if enhanced else stats[2] == "0")
+    )
+    ok = textures_ok and (
         (
             d.get("checkpoints") == 31 and reached_end
             if completion
@@ -74,9 +96,11 @@ if not completion and any(e.code == "ORG1" for e in selected):
         ("ride", "." * 78 + "UU....." * 7, 298),
         ("traffic", "." * 28 + "UU.............." * 2, 275),
     ]:
+        if enhanced:
+            name += "-enhanced"
         with open(name + ".log", "w") as log:
             subprocess.run(
-                f"./engine --ini local.ini --disc disc.bin --windowed --size 480 360 --map 24 --smoke-test {frames} --screenshot {name}.bmp".split(),
+                f"./engine --ini {ini} --disc disc.bin --windowed --size 480 360 --map 24 --smoke-test {frames} --screenshot {name}.bmp".split(),
                 env=dict(
                     os.environ,
                     FROGGER_TEST_HIDDEN="1",
@@ -97,7 +121,7 @@ if not completion and any(e.code == "ORG1" for e in selected):
         ]
         start, x, z, lives = positions[0]
         end, a, b, left = positions[-1]
-        if name == "ride":
+        if name.startswith("ride"):
             assert (
                 abs(a - x) > 256
                 and b > 0

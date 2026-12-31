@@ -5,6 +5,14 @@
 #import <Cocoa/Cocoa.h>
 #include <memory>
 
+static BOOL enhancedEdition() {
+  return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"FroggerEdition"] isEqualToString:@"Enhanced"];
+}
+
+static NSString *editionName() {
+  return [NSBundle.mainBundle objectForInfoDictionaryKey:@"FroggerEdition"] ?: ([NSBundle.mainBundle URLForAuxiliaryExecutable:@"Frogger3D"] ? @"Classic 3D" : @"Simple");
+}
+
 static NSColor *color(int c) {
   return [NSColor colorWithSRGBRed:(c >> 16) / 255.
                              green:((c >> 8) & 255) / 255.
@@ -287,7 +295,8 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
       return;
     }
   }
-  NSURL *ini = [dir URLByAppendingPathComponent:@"local.ini"];
+  NSString *config = enhancedEdition() ? @"enhanced.ini" : @"local.ini";
+  NSURL *ini = [dir URLByAppendingPathComponent:config];
   if (![fm fileExistsAtPath:ini.path] &&
       ![fm copyItemAtURL:[NSBundle.mainBundle URLForResource:@"engine"
                                                withExtension:@"ini"]
@@ -300,10 +309,14 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
   task.executableURL = self.engineURL;
   task.currentDirectoryURL = dir;
   task.arguments = @[
-    @"--ini", @"local.ini", @"--disc", @"disc.bin", @"--windowed", @"--map",
+    @"--ini", config, @"--disc", @"disc.bin", @"--windowed", @"--map",
     @(discMaps[index]).stringValue
   ];
   NSMutableDictionary *env = NSProcessInfo.processInfo.environment.mutableCopy;
+  if (enhancedEdition())
+    env[@"FROGGER_ENHANCED"] = @"1";
+  else
+    [env removeObjectForKey:@"FROGGER_ENHANCED"];
   if (checkEngine) {
     task.arguments = [task.arguments
         arrayByAddingObjectsFromArray:@[ @"--smoke-test", @"180" ]];
@@ -566,6 +579,7 @@ static constexpr int discMaps[] = {24, 25, 26, 27, 28, 48, 49, 50, 51, 52, 12,
 }
 - (void)drawPicker {
   label(@"FROGGER", 48, 34, 42, 0xacf564);
+  label(editionName().uppercaseString, 270, 51, 21, enhancedEdition() ? 0x71e0ef : 0xffdf82);
   label(@"CHOOSE A LEVEL", 50, 89, 16, 0x99b8ca);
   label([NSString stringWithFormat:@"%02d / 33  CLEARED",
                                    __builtin_popcountll(cleared)],
@@ -842,6 +856,10 @@ int main(int argc, const char **argv) {
     NSString *folder = test ? @(argv[2])
                             : [[NSUserDefaults standardUserDefaults]
                                   stringForKey:@"GameFiles"];
+    if (!folder && !test) {
+      NSUserDefaults *original = [[NSUserDefaults alloc] initWithSuiteName:@"com.magsmagnoli.frogger.retro"];
+      folder = [original stringForKey:@"GameFiles"];
+    }
     Board *view = [[Board alloc] initWithFrame:NSMakeRect(0, 0, 900, 856)];
     while (true) {
       try {
@@ -898,7 +916,7 @@ int main(int argc, const char **argv) {
                                       backing:NSBackingStoreBuffered
                                         defer:NO];
     window.releasedWhenClosed = NO;
-    window.title = @"Frogger  •  Arcade";
+    window.title = [@"Frogger  •  " stringByAppendingString:editionName()];
     window.contentView = view;
     [window center];
     [window makeFirstResponder:view];

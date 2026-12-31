@@ -21,6 +21,26 @@ static void *ptr(u32 offset) {
     abort();
   return offset ? core.w2c_memory.data + offset : NULL;
 }
+#include "upscale.h"
+static int enhanced;
+static unsigned uploads, scaled;
+void w2c_env_MacUploadPcTexture(struct w2c_env *ctx, u32 w, u32 h, u32 offset) {
+  if (!offset || !w || !h || w > 16384 || h > 16384 ||
+      offset + (uint64_t)w * h * 4 > core.w2c_memory.size)
+    abort();
+  const uint8_t *src = ptr(offset);
+  uint8_t *out = enhanced ? upscale2x(src, w, h) : NULL;
+  ++uploads;
+  if (out) {
+    ++scaled;
+    w *= 2;
+    h *= 2;
+  }
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+               out ? out : src);
+  free(out);
+}
+
 static void *handles[256];
 static u32 handle(void *p) {
   if (!p)
@@ -68,12 +88,18 @@ static void present(u32 handleId) {
   static u32 lastWin = ~0u;
   frameNo++;
   if (frameNo == 1 && !qa) {
+    if (enhanced)
+      SDL_SetWindowTitle(ref(handleId), "Frogger Enhanced");
     macFocus();
     SDL_RaiseWindow(ref(handleId));
   }
   if (w2c_core_FroggerWin32_GetQAPlayableReached(&core)) {
-    if (!firstLive)
+    if (!firstLive) {
       firstLive = frameNo;
+      if (qa)
+        fprintf(stderr, "PC texture uploads %u, upscaled %u\n", uploads,
+                scaled);
+    }
     if (qa && (drive || steps)) {
       if (!pos)
         pos = w2c_core_malloc(&core, 8);
@@ -327,6 +353,7 @@ u32 W(poll_oneoff)(CTX, u32 in, u32 out, u32 n, u32 p) {
 }
 void W(proc_exit)(CTX, u32 code) { exit(code); }
 int main(int argc, char **argv) {
+  enhanced = getenv("FROGGER_ENHANCED") != NULL;
   qa = getenv("FROGGER_TEST_HIDDEN") != NULL;
   if (qa)
     steps = getenv("FROGGER_TEST_STEPS");
